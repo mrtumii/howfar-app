@@ -1,0 +1,27 @@
+# Howfar API on a Hostinger VPS: the API container behind Caddy, which gets and renews the HTTPS certificate itself.
+# Image is built by .github/workflows/api-image.yml and pushed to GitHub Container Registry.
+# Set OWNER, and the env vars below, in the Hostinger Docker Manager "Environment" box (never commit them).
+services:
+  api:
+    image: ghcr.io/${OWNER}/howfar-api:latest
+    restart: unless-stopped
+    environment:
+      STAGE: ${STAGE:-beta}                       # beta = sandbox providers (store review). production needs live keys + licences.
+      PUBLIC_URL: https://api.howfar.com.ng
+      CORS_ORIGINS: https://www.howfar.com.ng,https://howfar.com.ng,https://localhost,capacitor://localhost
+      TRUST_PROXY: "1"
+      REQUIRE_DEVICE: "1"
+      OPS_TOKEN: ${OPS_TOKEN}
+      IDENTITY_HASH_PEPPER: ${IDENTITY_HASH_PEPPER}
+    volumes: [ "howfar-data:/data" ]
+    expose: [ "8080" ]
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    command: caddy reverse-proxy --from api.howfar.com.ng --to api:8080
+    ports: [ "80:80", "443:443" ]
+    volumes: [ "caddy-data:/data" ]
+    depends_on: [ api ]
+volumes:
+  howfar-data: {}
+  caddy-data: {}
