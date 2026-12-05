@@ -9,6 +9,8 @@ on:
       api_base: { description: 'Production API base URL (https)', required: true, default: 'https://api.howfar.com.ng' }
   push:
     tags: ['mobile-v*']
+    branches: [main]
+    paths: ['mobile/**', 'web/**', '.github/workflows/mobile-release.yml']
 
 jobs:
   test:
