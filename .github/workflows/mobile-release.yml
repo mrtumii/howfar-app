@@ -112,7 +112,13 @@ jobs:
           ASC_ISSUER_ID: ${{ (secrets.ASC_ISSUER_ID || secrets.ASCISSUERID) }}
           APPLE_TEAM_ID: ${{ (secrets.APPLE_TEAM_ID || secrets.APPLETEAMID) }}
         run: |
-          KEY="$RUNNER_TEMP/AuthKey.p8"; printf '%s\n' "$ASC_PRIVATE_KEY" > "$KEY"
+          # Rebuild a clean PEM whatever way the key was pasted (one line, missing BEGIN/END, stray spaces or quotes).
+          KEY="$RUNNER_TEMP/AuthKey.p8"
+          BODY=$(printf '%s' "$ASC_PRIVATE_KEY" | sed 's/\\n/ /g' | sed 's/-----[A-Z ]*-----//g' | tr -d ' \t\r\n"')
+          { echo '-----BEGIN PRIVATE KEY-----'; echo "$BODY" | fold -w 64; echo '-----END PRIVATE KEY-----'; } > "$KEY"
+          echo "key body length: ${#BODY} (an Apple .p8 key is about 200)"
+          ASC_KEY_ID=$(printf '%s' "$ASC_KEY_ID" | tr -d ' \t\r\n"'); ASC_ISSUER_ID=$(printf '%s' "$ASC_ISSUER_ID" | tr -d ' \t\r\n"'); APPLE_TEAM_ID=$(printf '%s' "$APPLE_TEAM_ID" | tr -d ' \t\r\n"')
+          echo "lengths: key id ${#ASC_KEY_ID} (10), issuer ${#ASC_ISSUER_ID} (36), team ${#APPLE_TEAM_ID} (10)"
           AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
           BUILD=$((240 + GITHUB_RUN_NUMBER))
           xcodebuild -project App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS' \
