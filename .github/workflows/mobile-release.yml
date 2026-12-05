@@ -80,16 +80,16 @@ jobs:
     runs-on: macos-15
     env:
       HOWFAR_API_BASE: ${{ github.event.inputs.api_base || vars.HOWFAR_API_BASE || 'https://api.howfar.com.ng' }}
-      # Runs only once the App Store Connect API key secrets exist. Signing is automatic (Apple cloud-managed):
+      # Runs only once the App Store Connect API key secrets exist (names with or without underscores). Signing is automatic (Apple cloud-managed):
       # no certificate or profile files are needed, only the API key (Admin role).
-      HAS_ASC: ${{ secrets.ASC_PRIVATE_KEY != '' && secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '' && secrets.APPLE_TEAM_ID != '' }}
+      HAS_ASC: ${{ (secrets.ASC_PRIVATE_KEY || secrets.ASCPRIVATEKEY) != '' && (secrets.ASC_KEY_ID || secrets.ASCKEYID) != '' && (secrets.ASC_ISSUER_ID || secrets.ASCISSUERID) != '' && (secrets.APPLE_TEAM_ID || secrets.APPLETEAMID) != '' }}
     steps:
       - name: Apple secrets present?
         env:
-          S1: ${{ secrets.APPLE_TEAM_ID != '' }}
-          S2: ${{ secrets.ASC_KEY_ID != '' }}
-          S3: ${{ secrets.ASC_ISSUER_ID != '' }}
-          S4: ${{ secrets.ASC_PRIVATE_KEY != '' }}
+          S1: ${{ (secrets.APPLE_TEAM_ID || secrets.APPLETEAMID) != '' }}
+          S2: ${{ (secrets.ASC_KEY_ID || secrets.ASCKEYID) != '' }}
+          S3: ${{ (secrets.ASC_ISSUER_ID || secrets.ASCISSUERID) != '' }}
+          S4: ${{ (secrets.ASC_PRIVATE_KEY || secrets.ASCPRIVATEKEY) != '' }}
           A1: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_B64 != '' }}
         run: 'echo "::notice::secrets seen: APPLE_TEAM_ID=$S1 ASC_KEY_ID=$S2 ASC_ISSUER_ID=$S3 ASC_PRIVATE_KEY=$S4 ANDROID_UPLOAD_KEYSTORE_B64=$A1"'
       - uses: actions/checkout@v5
@@ -107,10 +107,10 @@ jobs:
         if: ${{ env.HAS_ASC == 'true' }}
         working-directory: mobile/ios/App
         env:
-          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_PRIVATE_KEY: ${{ (secrets.ASC_PRIVATE_KEY || secrets.ASCPRIVATEKEY) }}
+          ASC_KEY_ID: ${{ (secrets.ASC_KEY_ID || secrets.ASCKEYID) }}
+          ASC_ISSUER_ID: ${{ (secrets.ASC_ISSUER_ID || secrets.ASCISSUERID) }}
+          APPLE_TEAM_ID: ${{ (secrets.APPLE_TEAM_ID || secrets.APPLETEAMID) }}
         run: |
           KEY="$RUNNER_TEMP/AuthKey.p8"; printf '%s\n' "$ASC_PRIVATE_KEY" > "$KEY"
           AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
