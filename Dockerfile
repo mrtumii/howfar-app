@@ -1,4 +1,4 @@
-# Howfar API server (also serves the website at / and the web app at /app/). No npm dependencies.
+# Howfar API server (also serves the website at / and the web app at /app/). No npm dependencies. Built by .github/workflows/api-image.yml.
 FROM node:22-alpine
 WORKDIR /srv
 COPY package.json ./
