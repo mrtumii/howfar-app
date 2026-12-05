@@ -85,7 +85,13 @@ jobs:
       HAS_ASC: ${{ secrets.ASC_PRIVATE_KEY != '' && secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '' && secrets.APPLE_TEAM_ID != '' }}
     steps:
       - name: Apple secrets present?
-        run: 'if [ "$HAS_ASC" != "true" ]; then echo "::notice::iOS skipped: add ASC_PRIVATE_KEY, ASC_KEY_ID, ASC_ISSUER_ID, APPLE_TEAM_ID secrets"; fi'
+        env:
+          S1: ${{ secrets.APPLE_TEAM_ID != '' }}
+          S2: ${{ secrets.ASC_KEY_ID != '' }}
+          S3: ${{ secrets.ASC_ISSUER_ID != '' }}
+          S4: ${{ secrets.ASC_PRIVATE_KEY != '' }}
+          A1: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_B64 != '' }}
+        run: 'echo "::notice::secrets seen: APPLE_TEAM_ID=$S1 ASC_KEY_ID=$S2 ASC_ISSUER_ID=$S3 ASC_PRIVATE_KEY=$S4 ANDROID_UPLOAD_KEYSTORE_B64=$A1"'
       - uses: actions/checkout@v5
         if: ${{ env.HAS_ASC == 'true' }}
       - uses: actions/setup-node@v5
