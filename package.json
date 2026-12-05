@@ -1,0 +1,13 @@
+{
+  "name": "howfar",
+  "version": "2.4.0",
+  "private": true,
+  "description": "Howfar: multi-currency wallet, payment gateway and cross-border settlement (sandbox by default, live providers by configuration)",
+  "type": "commonjs",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --no-warnings server/index.js",
+    "dev": "HOWFAR_DB=:memory: node --no-warnings server/index.js",
+    "test": "node --no-warnings --test test/*.test.js"
+  }
+}

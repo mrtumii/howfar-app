@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Howfar — Android manifest. Permissions are requested at the moment of
+     use, behind the in-app explainer sheet. Nothing here is requested on
+     cold start. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+          xmlns:tools="http://schemas.android.com/tools"
+          package="ng.howfar.app">
+
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <uses-permission android:name="android.permission.CAMERA" />
+  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+  <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.RECEIVE_SMS"
+                   tools:node="remove" />
+  <!-- READ_CONTACTS is declared but only requested from Refer & earn -->
+  <uses-permission android:name="android.permission.READ_CONTACTS" />
+  <!-- USSD fallback: we deep-link the dialler, we never place calls -->
+  <uses-permission android:name="android.permission.CALL_PHONE"
+                   tools:node="remove" />
+
+  <uses-feature android:name="android.hardware.camera" android:required="false" />
+  <uses-feature android:name="android.hardware.location" android:required="false" />
+
+  <application
+      android:name=".HowfarApp"
+      android:label="Howfar"
+      android:icon="@mipmap/ic_launcher"
+      android:allowBackup="false"
+      android:fullBackupContent="false"
+      android:dataExtractionRules="@xml/data_extraction_rules"
+      android:networkSecurityConfig="@xml/network_security_config"
+      android:usesCleartextTraffic="false"
+      android:enableOnBackInvokedCallback="true">
+
+    <activity
+        android:name=".MainActivity"
+        android:exported="true"
+        android:screenOrientation="portrait"
+        android:windowSoftInputMode="adjustResize">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+      <!-- Payment request links: howfar.com.ng/pay/@amina_hwf -->
+      <intent-filter android:autoVerify="true">
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="https" android:host="howfar.com.ng" android:pathPrefix="/pay" />
+      </intent-filter>
+    </activity>
+
+    <meta-data android:name="ng.howfar.API_BASE" android:value="${API_BASE}" />
+  </application>
+</manifest>

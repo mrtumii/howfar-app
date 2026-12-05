@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No cleartext anywhere. Add certificate pins for your API host before production (see mobile/README.md). -->
+<network-security-config>
+  <base-config cleartextTrafficPermitted="false">
+    <trust-anchors><certificates src="system" /></trust-anchors>
+  </base-config>
+  <!--
+  <domain-config cleartextTrafficPermitted="false">
+    <domain includeSubdomains="true">api.howfar.com.ng</domain>
+    <pin-set expiration="2027-06-30">
+      <pin digest="SHA-256">LEAF_SPKI_SHA256_BASE64</pin>
+      <pin digest="SHA-256">BACKUP_SPKI_SHA256_BASE64</pin>
+    </pin-set>
+  </domain-config>
+  -->
+</network-security-config>

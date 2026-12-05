@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security at Howfar</title>
+<meta name="description" content="How Howfar protects your money and your data.">
+<meta name="theme-color" content="#0b0c18">
+<meta property="og:title" content="Security at Howfar"><meta property="og:description" content="How Howfar protects your money and your data."><meta property="og:image" content="/img/og.png">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/app/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/site.css">
+<script src="/config.js"></script>
+<script src="/site.js"></script>
+</head>
+<body>
+<header class="nav"><div class="wrap">
+<a class="brand" href="/"><i>H</i>Howfar</a>
+<nav class="links" id="links"><a href="/">Personal</a><a href="/business">Business</a><a href="/agents">Agents</a><a href="/security" aria-current="page">Security</a><a href="/support">Help</a></nav>
+<a class="btn ghost small cta-signin" href="/app/">Sign in</a>
+<a class="btn primary small cta-signin" href="/app/#/home">Open account</a>
+<button class="menu" aria-label="Menu" aria-expanded="false" aria-controls="links"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+</div></header>
+<main>
+
+<div class="wrap prose" style="padding:56px 20px">
+<h1>Security</h1>
+<p class="lead">Your money and your data, handled carefully.</p>
+<h2>Your money</h2><ul><li>Every balance comes from an append-only double-entry ledger. Each transaction balances, and overdrafts are impossible.</li><li>Payments are credited only after we verify them with the bank or card network. A webhook alone never moves money.</li><li>Every request that moves money carries an idempotency key, so a retry can never charge you twice.</li><li>Failed transfers and bill payments are refunded in full automatically, fees included.</li></ul>
+<h2>Your account</h2><ul><li>One-time codes to sign in and a 4-digit transaction PIN, stored only as a salted hash and locked after 5 wrong tries.</li><li>Screenshots are blocked in the Android app, and the apps hold no provider keys.</li><li>Real-time risk scoring and sanctions screening on transfers.</li></ul>
+<h2>Your data</h2><ul><li>We never store your raw BVN or NIN, only a one-way hash. Selfies used for verification are not kept.</li><li>Card numbers are entered on our payment partner's PCI DSS certified page, not in Howfar.</li><li>We do not read your contacts, photos or messages.</li></ul>
+<h2>Report a vulnerability</h2><p>Email <a href="mailto:security@howfar.com.ng">security@howfar.com.ng</a>. Please give us time to fix an issue before you disclose it.</p>
+</div>
+</main>
+<footer><div class="wrap">
+<div class="cols">
+<div><a class="brand" href="/"><i>H</i>Howfar</a><p>One account for your naira and the world: bills, savings circles, loans, cash agents and global transfers.</p></div>
+<div><h4>Product</h4><a href="/app/">Web app</a><a href="/#download">iPhone and Android</a><a href="/business">Payments API</a><a href="/agents">Become an agent</a></div>
+<div><h4>Company</h4><a href="/security">Security</a><a href="/support">Help and complaints</a><a href="mailto:support@howfar.com.ng">support@howfar.com.ng</a></div>
+<div><h4>Legal</h4><a href="/privacy">Privacy policy</a><a href="/terms">Terms of use</a></div>
+</div>
+<p class="licence" id="licence">Licensing details are shown here once Howfar's partner bank and licences are confirmed.</p>
+</div></footer>
+</body>
+</html>

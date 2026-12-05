@@ -1,0 +1,9 @@
+node_modules/
+howfar.db*
+dist/
+.env*
+!deploy/env/config.example.env
+mobile/www/
+*.jks
+*.keystore
+*.p12

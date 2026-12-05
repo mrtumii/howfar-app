@@ -1,0 +1,12 @@
+{
+  "appId": "ng.howfar.app",
+  "appName": "Howfar",
+  "webDir": "www",
+  "server": { "androidScheme": "https", "iosScheme": "capacitor" },
+  "android": { "allowMixedContent": false, "captureInput": true, "webContentsDebuggingEnabled": false },
+  "ios": { "contentInset": "always", "limitsNavigationsToAppBoundDomains": false },
+  "plugins": {
+    "SplashScreen": { "launchShowDuration": 800, "backgroundColor": "#120f26", "showSpinner": false },
+    "StatusBar": { "style": "DARK", "backgroundColor": "#120f26" }
+  }
+}

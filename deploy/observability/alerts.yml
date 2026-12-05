@@ -1,0 +1,94 @@
+# Howfar — paging alerts. Every one of these must be green for seven
+# consecutive days before any paid acquisition spend. Each alert names a
+# runbook; an alert with no runbook is not allowed to page.
+
+groups:
+  - name: money-integrity
+    rules:
+      - alert: LedgerImbalance
+        expr: abs(sum(ledger_debits_kobo) - sum(ledger_credits_kobo)) > 0
+        for: 0m
+        severity: page
+        halts_rollout: true
+        runbook: rb/ledger-imbalance.md
+        annotations:
+          summary: "Debits != credits. Freeze payouts, do not deploy."
+
+      - alert: SolvencyGap
+        expr: sum(liability_accounts_kobo) > sum(asset_accounts_kobo)
+        for: 0m
+        severity: page
+        halts_rollout: true
+        runbook: rb/solvency-gap.md
+
+      - alert: UnreconciledEntries
+        expr: ledger_unreconciled_count > 0
+        for: 24h
+        severity: page
+        runbook: rb/reconciliation-break.md
+        annotations:
+          summary: "Break older than 24h. Next payout batch is blocked."
+
+  - name: providers
+    rules:
+      - alert: VerifyCallFailureRate
+        expr: rate(flw_verify_failures[10m]) / rate(flw_verify_total[10m]) > 0.01
+        for: 10m
+        severity: page
+        runbook: rb/provider-degraded.md
+        annotations:
+          summary: "Above 2% sustained, fall back to sandbox routing."
+
+      - alert: WebhookBacklog
+        expr: webhook_queue_depth > 100 or webhook_oldest_age_seconds > 300
+        for: 5m
+        severity: page
+        runbook: rb/webhook-backlog.md
+
+      - alert: IdentityProviderDown
+        expr: rate(dojah_errors[5m]) / rate(dojah_total[5m]) > 0.2
+        for: 5m
+        severity: warn
+        runbook: rb/identity-down.md
+        annotations:
+          summary: "Queue verifications, let Tier 1 onboarding continue."
+
+  - name: customer-facing
+    rules:
+      - alert: OtpDeliveryRate
+        expr: otp_delivered / otp_sent < 0.95
+        for: 15m
+        severity: page
+        runbook: rb/otp-delivery.md
+        annotations:
+          summary: "Failed OTP = no one can sign in. Switch SMS route."
+
+      - alert: TransferLatencyP95
+        expr: histogram_quantile(0.95, transfer_duration_seconds) > 4
+        for: 15m
+        severity: warn
+        runbook: rb/latency.md
+
+      - alert: AgentFloatLow
+        expr: agent_float_available_ratio < 0.2
+        for: 30m
+        severity: warn
+        runbook: rb/agent-float.md
+        annotations:
+          summary: "Agents cannot pay out. Trigger float top-up outreach."
+
+      - alert: DisputeRateHigh
+        expr: rate(disputes_opened[24h]) / rate(transactions[24h]) > 0.005
+        for: 1h
+        severity: page
+        halts_rollout: true
+        runbook: rb/dispute-spike.md
+
+  - name: app-health
+    rules:
+      - alert: CrashFreeSessions
+        expr: crash_free_sessions_ratio < 0.99
+        for: 1h
+        severity: page
+        halts_rollout: true
+        runbook: rb/crash-spike.md

@@ -1,0 +1,7 @@
+# Website + web app on Netlify (or any static host). The API runs separately (see deploy/RUNBOOK.md and Dockerfile).
+# Set HOWFAR_API_BASE in Netlify → Site configuration → Environment variables.
+[build]
+  command = "node scripts/build-static.js"
+  publish = "dist"
+[build.environment]
+  NODE_VERSION = "22"

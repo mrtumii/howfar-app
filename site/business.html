@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Howfar for Business · Payments API</title>
+<meta name="description" content="Accept wallet and card payments with hosted checkout, payment links and a developer API. Same-day settlement in naira or your currency.">
+<meta name="theme-color" content="#0b0c18">
+<meta property="og:title" content="Howfar for Business · Payments API"><meta property="og:description" content="Accept wallet and card payments with hosted checkout, payment links and a developer API. Same-day settlement in naira or your currency."><meta property="og:image" content="/img/og.png">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/app/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/site.css">
+<script src="/config.js"></script>
+<script src="/site.js"></script>
+</head>
+<body>
+<header class="nav"><div class="wrap">
+<a class="brand" href="/"><i>H</i>Howfar</a>
+<nav class="links" id="links"><a href="/">Personal</a><a href="/business" aria-current="page">Business</a><a href="/agents">Agents</a><a href="/security">Security</a><a href="/support">Help</a></nav>
+<a class="btn ghost small cta-signin" href="/app/">Sign in</a>
+<a class="btn primary small cta-signin" href="/app/#/home">Open account</a>
+<button class="menu" aria-label="Menu" aria-expanded="false" aria-controls="links"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+</div></header>
+<main>
+
+<div class="wrap hero" style="grid-template-columns:1fr">
+ <div><span class="eyebrow">Howfar for Business</span><h1>Get paid by anyone,<br>anywhere.</h1>
+ <p class="lead">Hosted checkout, payment links and a clean REST API. Customers pay with their Howfar wallet in any currency or with a card; you settle the same day.</p>
+ <div class="ctas"><a class="btn primary" href="/app/#/business">Open a business account</a><a class="btn ghost" href="#api">Read the API</a></div></div>
+</div>
+<section class="alt"><div class="wrap"><div class="grid">
+ <div class="card"><div class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h3"/></svg></div><h3>Hosted checkout</h3><p>Wallet or card, 3-D Secure, and card data never touches your servers.</p></div>
+ <div class="card"><div class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/></svg></div><h3>Payment links</h3><p>Share a link on WhatsApp or Instagram and get paid in minutes. No website needed.</p></div>
+ <div class="card"><div class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/></svg></div><h3>Settle your way</h3><p>Same-day settlement with optional automatic conversion to your settlement currency.</p></div>
+ <div class="card"><div class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6l-6 6 6 6M16 6l6 6-6 6"/></svg></div><h3>Developer API</h3><p>Payment intents with manual or automatic capture, partial refunds and idempotency keys on every request.</p></div>
+ <div class="card"><div class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></div><h3>Signed webhooks</h3><p>HMAC-SHA256 signatures, retries with backoff, and a resend button in your dashboard.</p></div>
+ <div class="card"><div class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg></div><h3>Key hygiene</h3><p>Separate secret and publishable keys, stored only as hashes, rotated any time.</p></div>
+</div></div></section>
+<section id="api"><div class="wrap split">
+ <div><h2>Create a payment in one call</h2><p class="lead">Send the customer to the checkout URL. We call your webhook when the payment succeeds.</p><p>Full reference: <code>docs/API.md</code> in your developer pack.</p></div>
+ <pre class="code">curl https://api.howfar.com.ng/v1/payment_intents \
+  -H "Authorization: Bearer $HOWFAR_SECRET_KEY" \
+  -H "Idempotency-Key: order-1042" \
+  -H "Content-Type: application/json" \
+  -d '{"amount": 4500000, "currency": "NGN",
+       "description": "Air Kola sneakers"}'
+
+# → { "id": "pi_...", "status": "requires_payment_method",
+#      "checkout_url": "https://howfar.com.ng/checkout.html#pi_..." }</pre>
+</div></section>
+
+</main>
+<footer><div class="wrap">
+<div class="cols">
+<div><a class="brand" href="/"><i>H</i>Howfar</a><p>One account for your naira and the world: bills, savings circles, loans, cash agents and global transfers.</p></div>
+<div><h4>Product</h4><a href="/app/">Web app</a><a href="/#download">iPhone and Android</a><a href="/business">Payments API</a><a href="/agents">Become an agent</a></div>
+<div><h4>Company</h4><a href="/security">Security</a><a href="/support">Help and complaints</a><a href="mailto:support@howfar.com.ng">support@howfar.com.ng</a></div>
+<div><h4>Legal</h4><a href="/privacy">Privacy policy</a><a href="/terms">Terms of use</a></div>
+</div>
+<p class="licence" id="licence">Licensing details are shown here once Howfar's partner bank and licences are confirmed.</p>
+</div></footer>
+</body>
+</html>

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Howfar</string>
+    <string name="title_activity_main">Howfar</string>
+    <string name="package_name">ng.howfar.app</string>
+    <string name="custom_url_scheme">ng.howfar.app</string>
+</resources>

@@ -1,0 +1,10 @@
+/* Howfar — iOS purpose strings.
+   Wording MUST match the in-app explainer sheets verbatim (App Review
+   rejects mismatched intent). Localise per lang/ directory: en, ha, yo, ig. */
+
+NSCameraUsageDescription = "Howfar uses the camera to scan payment QR codes and to match your face to your NIN when you verify your identity. We never record video.";
+NSPhotoLibraryUsageDescription = "Choose a photo of your ID or a receipt when you file a dispute.";
+NSLocationWhenInUseUsageDescription = "Howfar shows agents near you who still have cash to give. Your location is used for that search only and is never stored.";
+NSContactsUsageDescription = "Find friends already on Howfar. Matching happens on your device — your contacts never reach our servers.";
+NSFaceIDUsageDescription = "Unlock Howfar and approve transactions with Face ID instead of typing your PIN.";
+NSUserTrackingUsageDescription = "Allow tracking only if you want to see referral offers relevant to you. Howfar works exactly the same if you say no.";

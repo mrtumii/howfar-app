@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No cleartext anywhere. Certificate pinning on the API host; pins are
+     rotated 60 days before expiry and shipped one release ahead. -->
+<network-security-config>
+  <base-config cleartextTrafficPermitted="false">
+    <trust-anchors><certificates src="system" /></trust-anchors>
+  </base-config>
+  <domain-config cleartextTrafficPermitted="false">
+    <domain includeSubdomains="true">api.howfar.com.ng</domain>
+    <pin-set expiration="2027-06-30">
+      <pin digest="SHA-256">REPLACE_WITH_LEAF_SPKI_SHA256</pin>
+      <pin digest="SHA-256">REPLACE_WITH_BACKUP_SPKI_SHA256</pin>
+    </pin-set>
+  </domain-config>
+</network-security-config>

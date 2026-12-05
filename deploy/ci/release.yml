@@ -1,0 +1,141 @@
+name: release
+
+# Howfar release pipeline. Gates are ordered cheapest-first so a failing
+# compliance check never burns a signing slot. No step can be skipped by
+# a flag — removing a gate requires a PR to this file.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      track:
+        description: internal | beta | production
+        required: true
+        default: internal
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '20'
+
+jobs:
+  gate:
+    name: Pre-flight gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lint, typecheck, unit
+        run: npm ci && npm run lint && npm run typecheck && npm test -- --coverage
+
+      - name: Ledger invariant suite
+        run: npm run test:ledger
+        # double-entry balance, no-overdraft, idempotent replay,
+        # tier-limit enforcement, concurrent double-spend
+
+      - name: Secret scan
+        uses: gitleaks/gitleaks-action@v2
+
+      - name: Assert no provider key in client bundle
+        run: |
+          ! grep -rE 'FLWSECK|DOJAH_SECRET|sk_live' dist/ \
+            || (echo "::error::provider secret in client bundle" && exit 1)
+
+      - name: Dependency audit
+        run: npm audit --audit-level=high
+
+      - name: Purpose strings match in-app copy
+        run: node scripts/check-purpose-strings.js
+        # fails if Info.plist wording drifts from the explainer sheets
+
+      - name: Resolve track
+        id: track
+        run: |
+          TRACK="${{ github.event.inputs.track || 'internal' }}"
+          echo "track=$TRACK" >> "$GITHUB_OUTPUT"
+          echo "Building for track: $TRACK"
+
+      - name: Pen-test attestation current
+        env:
+          TRACK: ${{ steps.track.outputs.track }}
+          # Escape hatch for day-to-day internal rc builds ONLY. The script
+          # honours it solely when TRACK=internal, so a beta or production
+          # build can never ship unattested even if this flag is left on.
+          ALLOW_UNATTESTED: ${{ steps.track.outputs.track == 'internal' && '1' || '0' }}
+        run: node scripts/check-pentest-attestation.js --max-age-days 180
+        # Hard gate for beta and production: clean status, zero critical and
+        # high findings, retest under 180 days, all controls verified, and
+        # signed off by both the security owner and the compliance officer.
+
+      - name: Warn if promoting an unattested build
+        if: steps.track.outputs.track != 'internal'
+        run: |
+          STATUS=$(node -e "process.stdout.write(require('./deploy/compliance/pentest-attestation.json').status)")
+          if [ "$STATUS" != "clean" ]; then
+            echo "::error::track=${{ steps.track.outputs.track }} requires a clean attestation"
+            exit 1
+          fi
+
+  ios:
+    needs: gate
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import signing assets
+        env:
+          CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
+        run: ./scripts/ios-keychain.sh
+      - name: Archive and export
+        run: |
+          xcodebuild -workspace Howfar.xcworkspace -scheme Howfar \
+            -configuration Release -archivePath build/Howfar.xcarchive archive
+          xcodebuild -exportArchive -archivePath build/Howfar.xcarchive \
+            -exportOptionsPlist deploy/ios/ExportOptions.plist \
+            -exportPath build/ipa
+      - name: Upload to TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: xcrun altool --upload-app -f build/ipa/Howfar.ipa -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+
+  android:
+    needs: gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - name: Build AAB
+        env:
+          UPLOAD_KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE }}
+          UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+        run: ./gradlew bundleRelease
+      - name: Low-end device smoke test
+        run: ./scripts/firebase-testlab.sh --devices tecno_spark,infinix_hot,pixel_4a --network 3g
+        # the market carries low-end Android; cold start must stay under 3s
+      - name: Upload to Play
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT }}
+          packageName: ng.howfar.app
+          releaseFiles: app/build/outputs/bundle/release/app-release.aab
+          track: ${{ github.event.inputs.track || 'internal' }}
+          status: ${{ github.event.inputs.track == 'production' && 'inProgress' || 'completed' }}
+          userFraction: 0.10   # staged rollout: 10 -> 25 -> 50 -> 100
+
+  post-release:
+    needs: [ios, android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Arm rollout halt watchers
+        run: ./scripts/arm-halt-watchers.sh
+        # halts_rollout alerts in deploy/observability/alerts.yml auto-pause
+        # the Play staged rollout and the iOS phased release
+      - name: Post release notes to #launch
+        run: ./scripts/notify-release.sh
