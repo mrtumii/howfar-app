@@ -15,7 +15,11 @@ s, d = get('/v1/bundleIds?filter[identifier]=ng.howfar.app')
 if s == 200:
     ids = d.get('data', [])
     print('bundle ids found:', len(ids))
-    for b in ids: print('bundle seedId matches APPLE_TEAM_ID:', b['attributes'].get('seedId') == os.environ['APPLE_TEAM_ID'], 'platform:', b['attributes'].get('platform'))
+    for b in ids:
+        seed = b['attributes'].get('seedId') or ''
+        print('bundle seedId matches APPLE_TEAM_ID secret:', seed == os.environ['APPLE_TEAM_ID'], 'platform:', b['attributes'].get('platform'))
+        # The bundle's seed id is the team id Apple actually uses; hand it to the build (not printed).
+        if seed and os.environ.get('TEAM_OUT'): open(os.environ['TEAM_OUT'], 'w').write(seed)
 else: print('bundleIds call:', s, d.get('error', ''))
 s, d = get('/v1/certificates?limit=5')
 print('certificates call:', s, 'count:', len(d.get('data', [])) if s == 200 else d.get('error', ''))
