@@ -1,0 +1,21 @@
+name: asc-status
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/asc-status.yml', '.github/scripts/asc_status.py']
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: App Store and TestFlight status
+        env:
+          ASC_PRIVATE_KEY: ${{ (secrets.ASC_PRIVATE_KEY || secrets.ASCPRIVATEKEY) }}
+          ASC_KEY_ID: ${{ (secrets.ASC_KEY_ID || secrets.ASCKEYID) }}
+          ASC_ISSUER_ID: ${{ (secrets.ASC_ISSUER_ID || secrets.ASCISSUERID) }}
+        run: |
+          KEY="$RUNNER_TEMP/AuthKey.p8"
+          BODY=$(printf '%s' "$ASC_PRIVATE_KEY" | sed 's/\\n/ /g' | LC_ALL=C tr -cd 'A-Za-z0-9+/=' | sed -e 's/BEGINPRIVATEKEY//; s/ENDPRIVATEKEY//; s/BEGINECPRIVATEKEY//; s/ENDECPRIVATEKEY//')
+          { echo '-----BEGIN PRIVATE KEY-----'; echo "$BODY" | fold -w 64; echo '-----END PRIVATE KEY-----'; } > "$KEY"
+          pip3 install -q pyjwt cryptography
+          KEY_PATH="$KEY" python3 .github/scripts/asc_status.py
