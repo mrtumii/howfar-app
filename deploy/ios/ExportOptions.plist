@@ -2,15 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>method</key><string>app-store</string>
+  <!-- Automatic (cloud-managed) signing; "upload" sends the build straight to App Store Connect / TestFlight. -->
+  <key>method</key><string>app-store-connect</string>
+  <key>destination</key><string>upload</string>
   <key>teamID</key><string>$(APPLE_TEAM_ID)</string>
+  <key>signingStyle</key><string>automatic</string>
   <key>uploadSymbols</key><true/>
-  <key>uploadBitcode</key><false/>
   <key>manageAppVersionAndBuildNumber</key><false/>
-  <key>signingStyle</key><string>manual</string>
-  <key>provisioningProfiles</key>
-  <dict>
-    <key>ng.howfar.app</key><string>Howfar App Store</string>
-  </dict>
 </dict>
 </plist>
