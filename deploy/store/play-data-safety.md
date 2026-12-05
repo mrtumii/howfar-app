@@ -31,7 +31,7 @@ history, health data, installed apps, advertising ID.
 - All data encrypted in transit (TLS; add certificate pins in network_security_config.xml before launch).
 - Data encrypted at rest; secrets in a managed KMS.
 - Users can request deletion in-app: **Profile → Close my account**.
-- Financial records retained 7 years as required by CBN regulation; this
+- Transaction and KYC records retained at least 5 years after the relationship ends (CBN and AML rules); this
   exception is stated in the deletion flow and the privacy policy.
 - Independent security review (penetration test) before each major release.
 
