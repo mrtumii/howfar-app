@@ -27,7 +27,7 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     env:
-      HOWFAR_API_BASE: ${{ github.event.inputs.api_base || vars.HOWFAR_API_BASE }}
+      HOWFAR_API_BASE: ${{ github.event.inputs.api_base || vars.HOWFAR_API_BASE || 'https://api.howfar.com.ng' }}
       HAS_KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_B64 != '' }}
       HAS_PLAY: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
     steps:
@@ -79,7 +79,7 @@ jobs:
     if: ${{ vars.IOS_SIGNING_READY == 'true' }}
     runs-on: macos-15
     env:
-      HOWFAR_API_BASE: ${{ github.event.inputs.api_base || vars.HOWFAR_API_BASE }}
+      HOWFAR_API_BASE: ${{ github.event.inputs.api_base || vars.HOWFAR_API_BASE || 'https://api.howfar.com.ng' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
