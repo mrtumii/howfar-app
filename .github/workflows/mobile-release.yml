@@ -114,7 +114,9 @@ jobs:
         run: |
           # Rebuild a clean PEM whatever way the key was pasted (one line, missing BEGIN/END, stray spaces or quotes).
           KEY="$RUNNER_TEMP/AuthKey.p8"
-          BODY=$(printf '%s' "$ASC_PRIVATE_KEY" | sed 's/\\n/ /g' | sed 's/-----[A-Z ]*-----//g' | tr -d ' \t\r\n"')
+          # Keep only base64 characters, then drop the header words (TextEdit can turn ----- into long dashes).
+          BODY=$(printf '%s' "$ASC_PRIVATE_KEY" | sed 's/\\n/ /g' | LC_ALL=C tr -cd 'A-Za-z0-9+/=' | sed -e 's/BEGINPRIVATEKEY//; s/ENDPRIVATEKEY//; s/BEGINECPRIVATEKEY//; s/ENDECPRIVATEKEY//')
+          echo "decoded key bytes: $(printf '%s' "$BODY" | base64 -D 2>/dev/null | wc -c) (Apple keys are 138 to 150)"
           { echo '-----BEGIN PRIVATE KEY-----'; echo "$BODY" | fold -w 64; echo '-----END PRIVATE KEY-----'; } > "$KEY"
           echo "key body length: ${#BODY} (an Apple .p8 key is about 200)"
           ASC_KEY_ID=$(printf '%s' "$ASC_KEY_ID" | tr -d ' \t\r\n"'); ASC_ISSUER_ID=$(printf '%s' "$ASC_ISSUER_ID" | tr -d ' \t\r\n"'); APPLE_TEAM_ID=$(printf '%s' "$APPLE_TEAM_ID" | tr -d ' \t\r\n"')
