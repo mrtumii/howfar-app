@@ -128,7 +128,8 @@ jobs:
           BUILD=$((240 + GITHUB_RUN_NUMBER))
           xcodebuild -project App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/Howfar.xcarchive" "${AUTH[@]}" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic CURRENT_PROJECT_VERSION=$BUILD archive
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=$BUILD archive
+          # Archive unsigned (a development profile would need a registered iPhone); export signs for the App Store via Apple cloud signing.
           sed "s/\$(APPLE_TEAM_ID)/$APPLE_TEAM_ID/" ../../../deploy/ios/ExportOptions.plist > "$RUNNER_TEMP/ExportOptions.plist"
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Howfar.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
             -exportPath "$RUNNER_TEMP/out" "${AUTH[@]}"
