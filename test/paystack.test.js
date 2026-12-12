@@ -128,6 +128,12 @@ test('Paystack: dedicated account, inbound verify by customer code, saved-card c
   await assert.rejects(new PaystackProvider({ env: {} }).fund({ ref: 'chg_9', method: 'card', amount: 100, currency: 'NGN', customer: { id: 'u' } }), /PAYSTACK_SECRET_KEY is not set/);
 });
 
+test('config: demo stages refuse live Paystack keys', () => {
+  const { loadConfig } = require('../server/app');
+  assert.throws(() => loadConfig({ STAGE: 'beta', PAYMENTS_PROVIDER: 'paystack', PAYSTACK_SECRET_KEY: 'sk_live_abc' }), /test keys/);
+  assert.doesNotThrow(() => loadConfig({ STAGE: 'beta', PAYMENTS_PROVIDER: 'paystack', PAYSTACK_SECRET_KEY: 'sk_test_abc' }));
+});
+
 test('config: Paystack needs only its secret key; FUNDING_PROVIDER can sit next to Flutterwave', () => {
   assert.deepEqual(missingConfig({ PAYMENTS_PROVIDER: 'paystack' }), ['PAYSTACK_SECRET_KEY']);
   assert.deepEqual(missingConfig({ PAYMENTS_PROVIDER: 'flutterwave', FUNDING_PROVIDER: 'paystack', FLW_SECRET_KEY: 'a', FLW_SECRET_HASH: 'b' }), ['PAYSTACK_SECRET_KEY']);

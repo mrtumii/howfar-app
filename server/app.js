@@ -21,6 +21,8 @@ function loadConfig(env = process.env) {
   const stage = env.STAGE || 'sandbox';
   const sandbox = stage !== 'production';
   if (!sandbox && (!env.IDENTITY_HASH_PEPPER || !env.OPS_TOKEN)) throw new Error('Production needs IDENTITY_HASH_PEPPER and OPS_TOKEN set');
+  // Demo stages (sandbox/beta) have a public demo login and a fixed OTP, so they must never hold live money keys.
+  if (sandbox && /^sk_live_/.test(env.PAYSTACK_SECRET_KEY || '')) throw new Error(`STAGE=${stage} must use Paystack test keys (sk_test_…). Live keys need STAGE=production.`);
   const missing = missingConfig(env);
   if (missing.length) throw new Error('Missing provider configuration: ' + missing.join(', '));
   if (!sandbox && (env.PAYMENTS_PROVIDER || 'sandbox') === 'sandbox') throw new Error('STAGE=production needs PAYMENTS_PROVIDER=flutterwave or paystack (and IDENTITY_PROVIDER=dojah)');

@@ -31,3 +31,13 @@ Then open www.howfar.com.ng/app/ : the "getting ready to launch" banner disappea
 ## 6. Lock it down (from docs/SECURITY-HARDENING.md)
 hPanel → VPS → Firewall: allow 22 (your IP only), 80, 443; drop everything else. Turn on weekly VPS backups.
 Later: put Cloudflare in front and set TRUST_PROXY=cloudflare.
+
+## 7. Turn on Paystack (test mode)
+hPanel → VPS → Docker Manager → project **howfar-api** → edit. Replace the compose YAML with the current `deploy/vps/docker-compose.yaml`, then add to Environment:
+    PAYMENTS_PROVIDER=paystack
+    PAYSTACK_SECRET_KEY=sk_test_…        (Paystack Dashboard → Settings → API Keys & Webhooks)
+    PAYSTACK_PUBLIC_KEY=pk_test_…
+    PAYSTACK_WEBHOOK_SECRET=whsec_…      (Dashboard → API Configuration → Generate signing secret; optional at first)
+In the same Paystack page set Test Webhook URL = `https://api.howfar.com.ng/v1/callbacks/paystack`. Deploy, then check
+`curl -s https://api.howfar.com.ng/v1/meta | grep -o '"payments":"[a-z]*"'` shows `paystack`.
+With STAGE=beta the server refuses live keys (sk_live_); those need STAGE=production and the licences in docs/LAUNCH.md.
