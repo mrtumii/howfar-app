@@ -20,7 +20,7 @@ inc = {i['id']: i['attributes'] for i in d.get('included', [])}
 for b in d.get('data', []):
     a = b['attributes']; bd = inc.get((b['relationships'].get('buildBetaDetail', {}).get('data') or {}).get('id'), {})
     print('BUILD', a.get('version'), 'processing=', a.get('processingState'), 'expired=', a.get('expired'), 'uploaded=', a.get('uploadedDate'),
-          'internalBeta=', bd.get('internalBuildState'), 'externalBeta=', bd.get('externalBuildState'), 'encryptionDeclared=', a.get('usesNonExemptEncryption'))
+          'internalBeta=', bd.get('internalBuildState'), 'externalBeta=', bd.get('externalBuildState'), 'usesNonExemptEncryption=', {True: 'YES', False: 'NO (declared, no export questions)', None: 'NOT DECLARED'}.get(a.get('usesNonExemptEncryption'), a.get('usesNonExemptEncryption')))
 s, d = get(f'/v1/apps/{aid}/betaGroups')
 for g in d.get('data', []):
     a = g['attributes']; s2, t = get(f"/v1/betaGroups/{g['id']}/betaTesters?limit=50")

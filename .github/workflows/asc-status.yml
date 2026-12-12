@@ -1,8 +1,18 @@
 name: asc-status
 on:
+  # Run by hand: Actions -> asc-status -> Run workflow.
+  workflow_dispatch:
+  # Daily refresh (07:17 UTC, 08:17 Lagos) so review / TestFlight state never goes stale.
+  schedule:
+    - cron: '17 7 * * *'
+  # Right after every mobile-release run, to see the new build's processing state.
+  workflow_run:
+    workflows: [mobile-release]
+    types: [completed]
   push:
     branches: [main]
     paths: ['.github/workflows/asc-status.yml', '.github/scripts/asc_status.py']
+concurrency: { group: asc-status, cancel-in-progress: true }
 jobs:
   status:
     runs-on: ubuntu-latest
