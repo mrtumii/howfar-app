@@ -1,11 +1,11 @@
 # Howfar mobile (iOS + Android)
 
 Native shells built with Capacitor 8 around the same web app in `../web`. Bundle id / package: `ng.howfar.app`, version 2.4.0 (240).
-Android compileSdk/targetSdk 36 (Google Play requirement since 31 Aug 2026), minSdk 24. iOS 15+, built with Xcode 26, Swift Package Manager (no CocoaPods).
+Android compileSdk/targetSdk 36 (Google Play requirement since 31 Aug 2026), minSdk 24. iOS 15+, built with Xcode 27 (iOS 27 SDK, required by App Store Connect from April 2027), Swift Package Manager (no CocoaPods).
 The app holds no provider keys; it only talks to your Howfar API over HTTPS.
 
 ## Build locally
-Needs Node 22, Android Studio (Android SDK 36, JDK 21) and, for iOS, a Mac with Xcode 26.
+Needs Node 22, Android Studio (Android SDK 36, JDK 21) and, for iOS, a Mac with Xcode 27 or later.
 ```bash
 cd mobile
 npm ci

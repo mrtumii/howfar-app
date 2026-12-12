@@ -41,7 +41,7 @@ The merchant's sandbox secret key and the ops token are printed in the console o
 - Agents: CAC check, ops approval in production, float top-up by bank transfer
 - Ajo: consented auto-pay fallback for contributions
 - Licence gates: in production the server will not start without a fund holder, and agents/loans/Ajo stay off until their licence reference is set
-- iOS and Android on Capacitor 8: Android target SDK 36, Xcode 26, Swift Package Manager, app privacy manifest
+- iOS and Android on Capacitor 8: Android target SDK 36, Xcode 27 (iOS 27 SDK), Swift Package Manager, app privacy manifest
 - Website (`site/`: home, business, agents, security, help, privacy, terms) and the web app at `/app/` with a desktop layout,
   from the same code as the native apps. Static build: `scripts/build-static.js`, `netlify.toml`. API container: `Dockerfile`
 
