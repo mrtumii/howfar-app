@@ -118,5 +118,11 @@ Beneficiary fields by rail: NIP `bank_code, account_number`; FPS `sort_code, acc
 
 ## Provider callbacks
 - `POST /v1/callbacks/flutterwave` with the `verif-hash` header: payments, transfers, bills, and bank transfers into virtual accounts.
+- `POST /v1/callbacks/paystack` with `Paystack-Signature: t=…,v1=…` (HMAC-SHA512 of `t.rawBody` with `PAYSTACK_WEBHOOK_SECRET`, 5-minute window) or, until a signing secret is set, the legacy `X-Paystack-Signature` (HMAC-SHA512 of the raw body with the secret key): `charge.success` for top-ups and dedicated-account transfers, `transfer.success|failed|reversed` for payouts. Always answered with 200 once the signature checks out.
 - `POST /v1/callbacks/mono` with the `mono-webhook-secret` header: mandate approval and debit events.
 The body is only a hint: the server re-verifies with the provider before changing any balance.
+
+## Hosted checkout (Paystack / Flutterwave)
+`POST /v1/wallets/fund` with a live funding provider returns `next_action: { type: "redirect", provider, url, access_code?, reference?, public_key? }`.
+The app opens `url` in the system in-app browser (or, with Paystack's mobile SDK, uses `access_code` + `public_key`). The secret key never leaves the server.
+`POST /v1/charges/{id}/verify` asks the provider now (Paystack `GET /transaction/verify/:reference`) and returns the charge; the wallet is credited only when the provider confirms the full amount.

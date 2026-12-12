@@ -221,7 +221,7 @@ function addScreen() {
   const btn = h('button.btn', { onclick: () => withBusy(btn, async () => {
     const amount = toMinor(st.amount, ccy); if (!amount) throw new Error('Enter an amount');
     const c = await api('POST', '/v1/wallets/fund', { currency: ccy, amount, method: st.method, save_card: st.method === 'card' && !!st.save }, { idem: true });
-    if (c.next_action?.type === 'redirect' && c.next_action.url) { HF.openExternal(c.next_action.url); toast('Complete the payment on the secure page. We credit you as soon as it is confirmed.'); return; }
+    if (c.next_action?.type === 'redirect' && c.next_action.url) { window.HFApp.startCheckout(c, st.method); return; }
     let tries = 0, cur = c;
     while (cur.status === 'pending' && tries++ < 40) { await new Promise(r => setTimeout(r, 700)); cur = await api('GET', '/v1/charges/' + c.id); }
     await loadAll(); S.add = null;

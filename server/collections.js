@@ -46,19 +46,21 @@ class Collections {
     return this.vaView(this.db.one('SELECT * FROM virtual_accounts WHERE id = ?', vid));
   }
   // Called from the provider webhook (a hint only). The transaction is re-read from the provider before any credit.
-  async handleInbound(providerTxnId) {
-    const t = await this.payments.verifyTransaction(providerTxnId);
+  // `prov` is the adapter whose webhook announced it (Flutterwave matches by tx_ref, Paystack by customer code).
+  async handleInbound(providerTxnId, prov = this.payments) {
+    const t = await prov.verifyTransaction(providerTxnId);
     if (t.status !== 'successful') return { credited: false, reason: t.status };
-    const va = this.db.one('SELECT * FROM virtual_accounts WHERE tx_ref = ?', t.tx_ref);
+    const va = t.tx_ref ? this.db.one('SELECT * FROM virtual_accounts WHERE tx_ref = ?', t.tx_ref)
+      : t.account_ref ? this.db.one("SELECT * FROM virtual_accounts WHERE provider = ? AND provider_ref = ? AND status = 'active'", prov.name, t.account_ref) : null;
     if (!va) return { credited: false, reason: 'unknown_account' };
     if (t.currency !== va.currency || !(t.amount > 0)) return { credited: false, reason: 'mismatch' };
-    const key = `va:${this.payments.name}:${t.provider_id}`;
+    const key = `va:${prov.name}:${t.provider_id}`;
     if (this.db.one('SELECT 1 FROM transactions WHERE idempotency_key = ?', key)) return { credited: false, reason: 'duplicate' };
     // Over the balance cap: park in review rather than bounce. Ops returns it to the sender.
     let capped = false;
     try { this.core.assertCanReceive(va.user_id, t.amount, 'NGN'); } catch { capped = true; }
     const txn = this.db.tx(() => this.ledger.post({ type: capped ? 'INBOUND_REVIEW' : 'INBOUND', userId: va.user_id, ref: va.id, idempotencyKey: key, meta: { sender_name: t.sender || 'Bank transfer', rail: 'NIP', virtual_account: va.account_number },
-      entries: [{ account: this.ledger.sys('settlement:' + this.payments.name.toUpperCase(), 'NGN'), dir: 'D', amount: t.amount, currency: 'NGN' },
+      entries: [{ account: this.ledger.sys('settlement:' + prov.name.toUpperCase(), 'NGN'), dir: 'D', amount: t.amount, currency: 'NGN' },
         { account: capped ? this.ledger.sys('review', 'NGN') : this.ledger.wallet(va.user_id, 'NGN'), dir: 'C', amount: t.amount, currency: 'NGN' }] }));
     this.core.notify(va.user_id, 'inbound', capped ? 'Transfer held for review' : 'Money received', capped ? `${format(t.amount, 'NGN')} is above your balance limit. Upgrade your tier or we will return it.` : `${format(t.amount, 'NGN')} from ${t.sender || 'a bank transfer'}`, txn.id);
     return { credited: !capped, transaction_id: txn.id, amount: t.amount };
@@ -75,12 +77,12 @@ class Collections {
   methods(user) { return this.db.all("SELECT * FROM payment_methods WHERE user_id = ? AND status != 'revoked' ORDER BY created_at DESC", user.id).map(m => this.pmView(m)); }
   pmView(m) { return { id: m.id, kind: m.kind, label: m.label, status: m.status, autocollect: !!m.autocollect, max_amount: m.max_amount, consent_at: m.consent_at ? new Date(m.consent_at).toISOString() : null, created_at: new Date(m.created_at).toISOString() }; }
   // After a successful hosted card payment where the customer ticked "save this card".
-  saveCard(userId, card) {
+  saveCard(userId, card, providerName = this.payments.name) {
     if (!card?.token) return;
     const fp = sha256(userId + '|' + card.token);
     if (this.db.one('SELECT 1 FROM payment_methods WHERE fingerprint = ?', fp)) return;
     this.db.run('INSERT INTO payment_methods (id, user_id, kind, provider, token, fingerprint, label, status, autocollect, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
-      id('pm'), userId, 'card', this.payments.name, card.token, fp, `${(card.brand || 'card').toUpperCase()} •••• ${card.last4 || '????'}`, 'active', 0, now());
+      id('pm'), userId, 'card', providerName, card.token, fp, `${(card.brand || 'card').toUpperCase()} •••• ${card.last4 || '????'}`, 'active', 0, now());
   }
   async startMandate(user, { bvn, max_amount, months = 12 }, pin) {
     this.core.checkPin(user, pin);
@@ -139,12 +141,14 @@ class Collections {
     const u = this.user(userId);
     const chgId = id('chg');
     const isMandate = pm.kind === 'mandate';
+    // A saved card is charged by the provider that issued its token (a Paystack authorization code only works at Paystack).
+    const cardProv = isMandate ? null : ((this.ctx.providers.byName && this.ctx.providers.byName(pm.provider)) || this.payments);
     this.db.run('INSERT INTO charges (id, user_id, method, currency, amount, fee, status, provider, purpose, purpose_ref, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-      chgId, userId, isMandate ? 'direct_debit' : 'card_token', 'NGN', amt, 0, 'pending', isMandate ? 'directDebit' : 'payments', purpose, ref, now(), now());
+      chgId, userId, isMandate ? 'direct_debit' : 'card_token', 'NGN', amt, 0, 'pending', isMandate ? 'directDebit' : cardProv.name, purpose, ref, now(), now());
     this.db.run('INSERT INTO collection_attempts (id, user_id, purpose, ref, charge_id, amount, created_at) VALUES (?,?,?,?,?,?,?)', id('col'), userId, purpose, ref, chgId, amt, now());
     try {
       const r = isMandate ? await this.dd.debit({ ref: chgId, mandateId: pm.token, amount: amt })
-        : await this.payments.chargeToken({ ref: chgId, token: pm.token, amount: amt, currency: 'NGN', customer: u });
+        : await cardProv.chargeToken({ ref: chgId, token: pm.token, amount: amt, currency: 'NGN', customer: u });
       if (r.status === 'failed') { this.db.run("UPDATE charges SET status = 'failed', updated_at = ? WHERE id = ?", now(), chgId); return null; }
       this.db.run('UPDATE charges SET provider_ref = ?, settle_at = ? WHERE id = ?', r.provider_ref, now() + (this.ctx.config.sandbox && !this.payments.live ? 0 : 30_000), chgId);
       this.core.notify(userId, purpose, 'Auto-collection started', `We are collecting ${format(amt, 'NGN')} from ${pm.label} as you agreed.`, ref);

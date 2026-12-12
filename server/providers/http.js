@@ -5,7 +5,7 @@ class ProviderError extends Error {
     super(`${provider}: ${message}`); this.provider = provider; this.status = status; this.retryable = retryable; this.body = body;
   }
 }
-function redact(s) { return String(s).replace(/(FLWSECK[_-][A-Za-z0-9_-]+|sk_(live|test)_[A-Za-z0-9]+|Bearer\s+\S+)/g, '[redacted]'); }
+function redact(s) { return String(s).replace(/(FLWSECK[_-][A-Za-z0-9_-]+|sk_(live|test)_[A-Za-z0-9]+|whsec_[A-Za-z0-9]+|Bearer\s+\S+)/g, '[redacted]'); }
 
 function client(provider, { baseUrl, headers, fetchImpl = globalThis.fetch, timeoutMs = 15_000 }) {
   return async function call(method, path, body, { retries = method === 'GET' ? 2 : 0 } = {}) {

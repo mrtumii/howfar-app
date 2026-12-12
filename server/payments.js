@@ -59,6 +59,15 @@ class Payments {
 
   // ---------- Funding (collections). PENDING row is written before the provider call; credit only after verify. ----------
   get provider() { return this.ctx.providers.payments; }
+  // Wallet top-ups can use a different provider from payouts (FUNDING_PROVIDER), e.g. Paystack in, Flutterwave out.
+  get funding() { return this.ctx.providers.funding || this.ctx.providers.payments; }
+  // Which adapter verifies a charge: the one that created it (stored by name), so changing config never strands a charge.
+  verifierFor(chg) {
+    const P = this.ctx.providers;
+    if (chg.provider === 'directDebit') return P.directDebit;
+    if (!chg.provider || chg.provider === 'payments') return P.payments;
+    return (P.byName && P.byName(chg.provider)) || P.payments;
+  }
   async fund(user, { currency = 'NGN', amount, method = 'bank_transfer', save_card = false }, idemKey) {
     const ccy = assertCurrency(currency); assertAmount(amount);
     const m = FUND_METHODS[method];
@@ -72,23 +81,27 @@ class Payments {
     const chgId = id('chg');
     // The pending row exists before the provider call, so a crash after the call still leaves something to reconcile.
     this.db.run('INSERT INTO charges (id, user_id, method, currency, amount, fee, status, settle_at, provider, save_method, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-      chgId, user.id, method, ccy, amount, fee, 'pending', null, 'payments', method === 'card' && save_card ? 1 : 0, now(), now());
+      chgId, user.id, method, ccy, amount, fee, 'pending', null, this.funding.name, method === 'card' && save_card ? 1 : 0, now(), now());
     let p;
-    try { p = await this.provider.fund({ ref: chgId, method, amount, currency: ccy, customer: user }); }
-    catch (e) { this.db.run("UPDATE charges SET status = 'failed', updated_at = ? WHERE id = ?", now(), chgId); throw new MoneyError('provider_unavailable', 'Payment provider is unavailable. Nothing was charged. Try again shortly.', 503); }
-    this.db.run('UPDATE charges SET provider_ref = ?, settle_at = ? WHERE id = ?', p.provider_ref, now() + this.provider.delayFor(m.eta), chgId);
+    try { p = await this.funding.fund({ ref: chgId, method, amount, currency: ccy, customer: user }); }
+    catch (e) {
+      this.db.run("UPDATE charges SET status = 'failed', updated_at = ? WHERE id = ?", now(), chgId);
+      if (e.unsupported) throw new MoneyError('invalid_method', e.message.replace(/^\w+: /, ''), 422);
+      throw new MoneyError('provider_unavailable', 'Payment provider is unavailable. Nothing was charged. Try again shortly.', 503);
+    }
+    this.db.run('UPDATE charges SET provider_ref = ?, settle_at = ? WHERE id = ?', p.provider_ref, now() + this.funding.delayFor(m.eta), chgId);
     return { ...this.presentCharge(this.db.one('SELECT * FROM charges WHERE id = ?', chgId)), next_action: p.next_action || null };
   }
   // Provider webhooks only make a charge due for verification; they never credit anything themselves.
   nudgeCharge(ref) { this.db.run("UPDATE charges SET settle_at = ? WHERE id = ? AND status = 'pending'", now(), ref); }
   // Called by the worker when the (simulated) provider webhook fires. Verifies with the provider before crediting.
   async settleCharge(chg) {
-    const verifier = chg.provider === 'directDebit' ? this.ctx.providers.directDebit : this.provider;
+    const verifier = this.verifierFor(chg);
     const verified = chg.provider === 'directDebit' ? await verifier.verifyDebit(chg) : await verifier.verifyCharge(chg);
     if (verified.status === 'pending') {
       // Abandoned hosted payments expire after 2 hours.
       if (now() - chg.created_at > 2 * 3600_000) this.db.run("UPDATE charges SET status = 'expired', updated_at = ? WHERE id = ?", now(), chg.id);
-      else this.db.run('UPDATE charges SET settle_at = ? WHERE id = ?', now() + this.provider.pollAfterMs(), chg.id);
+      else this.db.run('UPDATE charges SET settle_at = ? WHERE id = ?', now() + (verifier.pollAfterMs ? verifier.pollAfterMs() : this.provider.pollAfterMs()), chg.id);
       return;
     }
     if (verified.status === 'failed') { this.db.run("UPDATE charges SET status = 'failed', updated_at = ? WHERE id = ?", now(), chg.id); return; }
@@ -104,10 +117,20 @@ class Payments {
       if (chg.fee) entries.push({ account: this.ledger.sys('fees', chg.currency), dir: 'C', amount: chg.fee, currency: chg.currency });
       const t = this.ledger.post({ type: chg.purpose ? 'AUTO_COLLECT' : 'FUND', entries, idempotencyKey: 'fund:' + chg.id, userId: chg.user_id, ref: chg.id, meta: { method: chg.method, purpose: chg.purpose || null } });
       this.db.run("UPDATE charges SET status = 'succeeded', txn_id = ?, updated_at = ? WHERE id = ?", t.id, now(), chg.id);
-      if (chg.save_method && verified.card && this.collections) this.collections.saveCard(chg.user_id, verified.card);
+      if (chg.save_method && verified.card && this.collections) this.collections.saveCard(chg.user_id, verified.card, verifier.name);
     });
     this.core.notify(chg.user_id, 'fund', chg.purpose ? 'Auto-collection received' : 'Money added', `${format(chg.amount - chg.fee, chg.currency)} via ${FUND_METHODS[chg.method]?.name || (chg.method === 'direct_debit' ? 'direct debit' : 'saved card')}`, chg.id);
     if (chg.purpose && this.products) await this.products.afterCollection(chg.purpose, chg.purpose_ref, chg.user_id);
+  }
+  // "Check now": the app calls this after the customer returns from checkout, instead of waiting for the next poll.
+  // It runs the same provider verify as the worker; nothing is credited without it.
+  async refreshCharge(user, chargeId) {
+    const c = this.db.one('SELECT * FROM charges WHERE id = ? AND user_id = ?', chargeId, user.id);
+    if (!c) throw new MoneyError('not_found', 'Not found', 404);
+    if (c.status === 'pending' && c.provider_ref) {
+      try { await this.settleCharge(c); } catch (e) { this.ctx.log('charge refresh failed', c.id, e.message); }
+    }
+    return this.presentCharge(this.db.one('SELECT * FROM charges WHERE id = ?', c.id));
   }
   presentCharge(c) { return { id: c.id, method: c.method, currency: c.currency, amount: c.amount, fee: c.fee, net: c.amount - c.fee, status: c.status, created_at: new Date(c.created_at).toISOString() }; }
 
