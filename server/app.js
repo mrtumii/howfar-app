@@ -165,9 +165,11 @@ function buildRoutes(ctx) {
       if (!prov || !prov.verifyWebhook(req.headers, req.raw)) throw new MoneyError('unauthorized', 'Bad webhook signature', 401);
       const ev = String(req.body.event || ''); const d = req.body.data || {}; const ref = String(d.reference || '');
       if (ev === 'charge.success' && ref) {
-        const chg = db.one("SELECT id FROM charges WHERE (id = ? OR provider_ref = ?) AND status = 'pending'", ref, ref);
-        if (chg) pay.nudgeCharge(chg.id);
-        else if (d.channel === 'dedicated_nuban' || d.customer?.customer_code) {
+        const chg = db.one('SELECT id, status FROM charges WHERE id = ? OR provider_ref = ?', ref, ref);
+        if (chg) { if (chg.status === 'pending') pay.nudgeCharge(chg.id); }
+        // Not one of our charges: maybe a bank transfer into a dedicated account. verifyTransaction re-checks the channel
+        // with Paystack, so a card payment can never be credited a second time as an inbound transfer.
+        else if (d.channel === 'dedicated_nuban') {
           // Bank transfer into a Paystack dedicated account.
           const code = String(d.customer?.customer_code || '');
           if (code && db.one("SELECT 1 FROM virtual_accounts WHERE provider = 'paystack' AND provider_ref = ?", code)) await ctx.collections.handleInbound(ref, prov).catch(e => ctx.log('va inbound', e.message));

@@ -243,3 +243,26 @@ test('end to end: PAYMENTS_PROVIDER=paystack credits dedicated-account transfers
     assert.ok(ctx.db.one("SELECT settle_at FROM transfers WHERE id = 'tr_hook_test_000001'").settle_at <= Date.now());
   } finally { server.close(); }
 });
+
+test('a repeated card top-up webhook never double-credits through a dedicated account with the same Paystack customer', async () => {
+  const penv = { ...env, PAYMENTS_PROVIDER: 'paystack' };
+  const { ctx, server, send, auth, hook, uid, bal } = await boot(penv, {
+    'POST /transaction/initialize': (u, init) => [200, { status: true, data: { authorization_url: 'https://checkout.paystack.com/a', access_code: 'a', reference: JSON.parse(init.body).reference } }],
+    // Same customer code as the user's dedicated account: Paystack reuses one customer per email.
+    'GET /transaction/verify/*': (u) => [200, verified({ reference: decodeURIComponent(u.pathname.split('/').pop()), customer: { customer_code: 'CUS_same' } })]
+  });
+  try {
+    ctx.db.run('INSERT INTO virtual_accounts (id, user_id, provider, tx_ref, account_number, bank_name, account_name, currency, provider_ref, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+      'va_same', uid, 'paystack', 'va_same', '1234567890', 'Test Bank', 'HOWFAR/BLESSING', 'NGN', 'CUS_same', 'active', Date.now());
+    const before = bal();
+    const chg = await send('POST', '/v1/wallets/fund', { amount: 1000_00, method: 'card' }, auth);
+    const ev = { event: 'charge.success', data: { reference: chg.body.id, channel: 'card', customer: { customer_code: 'CUS_same' } } };
+    await hook(ev); await ctx.payments.tick();
+    assert.equal(bal(), before + 1000_00 - chg.body.fee);
+    await hook(ev); await hook({ ...ev, data: { ...ev.data, channel: 'dedicated_nuban' } }); await ctx.payments.tick();
+    assert.equal(bal(), before + 1000_00 - chg.body.fee, 'no second credit');
+    // Even called directly, the inbound path refuses a card payment (Paystack's verify says channel=card).
+    assert.deepEqual(await ctx.collections.handleInbound(chg.body.id, ctx.providers.payments), { credited: false, reason: 'not_inbound' });
+    assert.equal(bal(), before + 1000_00 - chg.body.fee);
+  } finally { server.close(); }
+});

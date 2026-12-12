@@ -155,8 +155,11 @@ class PaystackProvider {
     const r = await this.api('GET', `/transaction/verify/${encodeURIComponent(reference)}`);
     const d = r.data || {};
     const auth = d.authorization || {};
+    // Only real transfers into a dedicated account count; anything else (a card top-up, a saved-card charge) is
+    // credited through its own charge row, never here.
+    const inbound = d.channel === 'dedicated_nuban';
     return {
-      status: d.status === 'success' ? 'successful' : d.status === 'failed' ? 'failed' : 'pending', amount: Number(d.amount ?? 0), currency: d.currency,
+      status: !inbound ? 'not_inbound' : d.status === 'success' ? 'successful' : d.status === 'failed' ? 'failed' : 'pending', amount: Number(d.amount ?? 0), currency: d.currency,
       tx_ref: null, account_ref: d.customer?.customer_code || null, provider_id: String(d.id ?? reference), payment_type: d.channel,
       sender: auth.sender_name || auth.account_name || null
     };
