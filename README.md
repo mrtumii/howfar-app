@@ -1,6 +1,6 @@
 # Howfar v2.2: wallet, payment gateway, agents, loans, Ajo and bills
 
-A working rebuild of the Howfar prototype, with native iOS/Android shells and real provider adapters. A real server with a double-entry ledger now sits behind a mobile web app (PWA), a hosted checkout and a merchant API. Sandbox is the default: providers are simulated and no real money moves. Real Flutterwave, Dojah and Termii adapters switch on with environment variables (see `docs/LAUNCH.md`).
+A working rebuild of the Howfar prototype, with native iOS/Android shells and real provider adapters. A real server with a double-entry ledger now sits behind a mobile web app (PWA), a hosted checkout and a merchant API. Sandbox is the default: providers are simulated and no real money moves. Real Flutterwave, Paystack, Dojah and Termii adapters switch on with environment variables (see `docs/LAUNCH.md`).
 
 ## Run it
 
@@ -51,6 +51,7 @@ The merchant's sandbox secret key and the ops token are printed in the console o
 - Ajo circles: invite codes, rounds, rotating pot, auto-debit, full transparency on who has paid
 - Bills: airtime, data, electricity (with meter token), cable TV, validated with the biller first
 - Real provider adapters: Flutterwave (pay-ins via hosted page, payouts, account lookup, bills, FX rates, webhooks), Dojah (BVN/NIN, selfie), Termii (SMS OTP)
+- Paystack adapter (`server/providers/paystack.js`): hosted checkout top-ups with an in-app checkout screen, verify, signed webhooks (`Paystack-Signature` + legacy), saved cards, NGN payouts, dedicated accounts. Use alone (`PAYMENTS_PROVIDER=paystack`) or next to Flutterwave (`FUNDING_PROVIDER=paystack`).
 - iOS and Android apps (`mobile/`, Capacitor 7) with a CI workflow to TestFlight and Play internal testing
 - In-app account deletion
 

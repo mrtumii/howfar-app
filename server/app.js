@@ -23,7 +23,8 @@ function loadConfig(env = process.env) {
   if (!sandbox && (!env.IDENTITY_HASH_PEPPER || !env.OPS_TOKEN)) throw new Error('Production needs IDENTITY_HASH_PEPPER and OPS_TOKEN set');
   const missing = missingConfig(env);
   if (missing.length) throw new Error('Missing provider configuration: ' + missing.join(', '));
-  if (!sandbox && (env.PAYMENTS_PROVIDER || 'sandbox') === 'sandbox') throw new Error('STAGE=production needs PAYMENTS_PROVIDER=flutterwave (and IDENTITY_PROVIDER=dojah)');
+  if (!sandbox && (env.PAYMENTS_PROVIDER || 'sandbox') === 'sandbox') throw new Error('STAGE=production needs PAYMENTS_PROVIDER=flutterwave or paystack (and IDENTITY_PROVIDER=dojah)');
+  if (!sandbox && env.FUNDING_PROVIDER === 'sandbox') throw new Error('STAGE=production cannot use FUNDING_PROVIDER=sandbox');
   // Regulated features stay off in production until the licence/partner reference that covers them is configured.
   // These are references to real approvals (licence numbers, partner agreements). The server cannot verify them; ops must.
   const on = (k) => env[k] !== 'false';
@@ -100,7 +101,9 @@ function buildRoutes(ctx) {
       currencies: CURRENCIES, tiers: TIERS, fund_methods: FUND_METHODS,
       rails: Object.fromEntries(Object.entries(RAILS).map(([k, r]) => [k, { name: r.name, currencies: r.currencies, countries: r.countries, eta_seconds: r.eta, fields: Object.keys(r.fields) }])),
       sandbox: ctx.config.sandbox, features: ctx.config.features, licence_line: ctx.config.licenceLine, lender: ctx.config.lender,
-      providers: Object.fromEntries(['payments', 'bills', 'identity', 'bureau', 'directDebit'].map(k => [k, ctx.providers[k].name]))
+      providers: Object.fromEntries(['payments', 'funding', 'bills', 'identity', 'bureau', 'directDebit'].map(k => [k, ctx.providers[k].name])),
+      // Publishable key only (pk_…): lets the app open Paystack's own checkout with an access_code. Never the secret key.
+      paystack_public_key: ctx.providers.byName('paystack')?.publicKey || null
     })),
     route('GET', '/v1/fx/rates', 'none', (req) => {
       const base = (req.query.base || 'USD').toUpperCase();
@@ -133,6 +136,7 @@ function buildRoutes(ctx) {
     route('POST', '/v1/wallets', 'user', (req) => pay.openWallet(req.user, req.body.currency)),
     route('POST', '/v1/wallets/fund', 'user', (req) => pay.fund(req.user, req.body, req.idemKey)),
     route('GET', '/v1/charges/{id}', 'user', (req, p) => { const c = db.one('SELECT * FROM charges WHERE id = ? AND user_id = ?', p.id, req.user.id); if (!c) throw new MoneyError('not_found', 'Not found', 404); return pay.presentCharge(c); }),
+    route('POST', '/v1/charges/{id}/verify', 'user', (req, p) => pay.refreshCharge(req.user, p.id)),
     route('POST', '/v1/fx/quotes', 'user', (req) => fx.quote({ userId: req.user.id, sell: req.body.sell_currency, buy: req.body.buy_currency, sellAmount: req.body.sell_amount, buyAmount: req.body.buy_amount })),
     route('POST', '/v1/fx/convert', 'user', (req) => pay.convert(req.user, req.body, pin(req))),
     route('GET', '/v1/recipients/lookup', 'user', (req) => pay.lookup(req.query.to)),
@@ -140,7 +144,7 @@ function buildRoutes(ctx) {
     route('POST', '/v1/transfers/quote', 'user', (req) => pay.quoteTransfer(req.user, req.body)),
     route('POST', '/v1/transfers/name-enquiry', 'user', (req) => { validateBeneficiary(req.body.rail, req.body.details); return ctx.providers.payments.nameEnquiry(req.body.rail, req.body.details); }),
     route('POST', '/v1/callbacks/flutterwave', 'webhook', async (req) => {
-      const prov = ctx.providers.payments;
+      const prov = ctx.providers.byName('flutterwave') || ctx.providers.payments;
       if (!prov.verifyWebhook || !prov.verifyWebhook(req.headers)) throw new MoneyError('unauthorized', 'Bad webhook signature', 401);
       const d = req.body.data || {}; const ev = String(req.body.event || req.body['event.type'] || '');
       // A webhook is only a hint: it makes the item due for a verify call. Nothing is credited from the payload.
@@ -149,6 +153,26 @@ function buildRoutes(ctx) {
       // Bank transfer into a static virtual account: re-verified by id before anything is credited.
       if (d.id && d.tx_ref && db.one('SELECT 1 FROM virtual_accounts WHERE tx_ref = ?', d.tx_ref)) await ctx.collections.handleInbound(String(d.id)).catch(e => ctx.log('va inbound', e.message));
       if (d.reference && db.one("SELECT 1 FROM bill_payments WHERE id = ? AND status = 'processing'", d.reference)) db.run('UPDATE bill_payments SET settle_at = ? WHERE id = ?', Date.now(), d.reference);
+      return { received: true };
+    }),
+    // Paystack: signature is checked over the raw body (Paystack-Signature with PAYSTACK_WEBHOOK_SECRET, or the legacy
+    // X-Paystack-Signature with the secret key). Like every webhook here it is only a hint; each item is re-verified
+    // with GET /transaction/verify or /transfer/verify before money moves, and duplicates are no-ops.
+    route('POST', '/v1/callbacks/paystack', 'webhook', async (req) => {
+      const prov = ctx.providers.byName('paystack');
+      if (!prov || !prov.verifyWebhook(req.headers, req.raw)) throw new MoneyError('unauthorized', 'Bad webhook signature', 401);
+      const ev = String(req.body.event || ''); const d = req.body.data || {}; const ref = String(d.reference || '');
+      if (ev === 'charge.success' && ref) {
+        const chg = db.one("SELECT id FROM charges WHERE (id = ? OR provider_ref = ?) AND status = 'pending'", ref, ref);
+        if (chg) pay.nudgeCharge(chg.id);
+        else if (d.channel === 'dedicated_nuban' || d.customer?.customer_code) {
+          // Bank transfer into a Paystack dedicated account.
+          const code = String(d.customer?.customer_code || '');
+          if (code && db.one("SELECT 1 FROM virtual_accounts WHERE provider = 'paystack' AND provider_ref = ?", code)) await ctx.collections.handleInbound(ref, prov).catch(e => ctx.log('va inbound', e.message));
+        }
+        db.run("UPDATE payment_intents SET updated_at = ? WHERE id = ? AND status = 'requires_action'", Date.now(), ref);
+      }
+      if (/^transfer\./.test(ev) && ref) pay.nudgeTransfer(ref);
       return { received: true };
     }),
     route('POST', '/v1/callbacks/mono', 'webhook', async (req) => {
@@ -247,7 +271,7 @@ function buildRoutes(ctx) {
     route('GET', '/v1/ops/trial-balance', 'ops', () => ledger.trialBalance()),
     route('GET', '/v1/ops/agents', 'ops', () => ({ data: ctx.products.pendingAgents() })),
     route('POST', '/v1/ops/agents/{id}', 'ops', (req, p) => ctx.products.approveAgent(p.id, req.body.decision === 'approve' ? 'approve' : 'reject')),
-    route('GET', '/v1/ops/readiness', 'ops', () => ({ stage: ctx.config.stage, features: ctx.config.features, licence_gaps: ctx.config.licenceGaps, providers: Object.fromEntries(['payments', 'bills', 'identity', 'bureau', 'directDebit'].map(k => [k, ctx.providers[k].name])) })),
+    route('GET', '/v1/ops/readiness', 'ops', () => ({ stage: ctx.config.stage, features: ctx.config.features, licence_gaps: ctx.config.licenceGaps, providers: Object.fromEntries(['payments', 'funding', 'bills', 'identity', 'bureau', 'directDebit'].map(k => [k, ctx.providers[k].name])) })),
     route('GET', '/v1/ops/reviews', 'ops', () => ({ data: db.all("SELECT * FROM transfers WHERE status = 'in_review' ORDER BY created_at").map(t => ({ ...pay.presentTransfer(t), risk_score: t.risk_score, risk_reasons: JSON.parse(t.risk_reasons || '[]') })) })),
     route('POST', '/v1/ops/reviews/{id}', 'ops', async (req, p) => pay.reviewDecision(p.id, req.body.decision === 'approve' ? 'approve' : 'reject')),
     route('GET', '/v1/ops/reconcile', 'ops', () => ({
@@ -318,17 +342,20 @@ function createServer(ctx) {
     if (!limited(ip, kind)) return send(429, { error: { code: 'rate_limited', message: 'Slow down a little' } }, { ...cors, 'retry-after': '60' });
 
     try {
-      let raw = '';
+      // Body bytes are kept as received: webhook signatures (Paystack) are computed over the exact raw bytes.
+      let rawBuf = Buffer.alloc(0), raw = '';
       if (req.method === 'POST' || req.method === 'PATCH') {
         const max = kind === 'identity' ? BODY_LIMIT.identity : BODY_LIMIT.default;
         if (!/^application\/json/i.test(req.headers['content-type'] || 'application/json')) return send(415, { error: { code: 'unsupported_media_type', message: 'Send JSON' } }, cors);
-        for await (const chunk of req) { raw += chunk; if (raw.length > max) return send(413, { error: { code: 'too_large', message: 'Body too large' } }, cors); }
+        const chunks = []; let size = 0;
+        for await (const chunk of req) { size += chunk.length; if (size > max) return send(413, { error: { code: 'too_large', message: 'Body too large' } }, cors); chunks.push(chunk); }
+        rawBuf = Buffer.concat(chunks); raw = rawBuf.toString('utf8');
       }
       let body = {};
       if (raw) { try { body = JSON.parse(raw); } catch { return send(400, { error: { code: 'invalid_json', message: 'Body must be JSON' } }, cors); } }
       if (typeof body !== 'object' || body === null || Array.isArray(body)) body = {};
       const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-      const request = { body, query: Object.fromEntries(url.searchParams), headers: req.headers, token, idemKey: req.headers['idempotency-key'] || null };
+      const request = { body, raw: rawBuf, query: Object.fromEntries(url.searchParams), headers: req.headers, token, idemKey: req.headers['idempotency-key'] || null };
 
       if (r.auth === 'user' || r.auth === 'optional') {
         request.user = ctx.core.authenticate(token, req.headers['x-howfar-device'] || null);
@@ -357,7 +384,7 @@ function createServer(ctx) {
         }
       }
       const out = await r.handler(request, params);
-      const status = req.method === 'POST' ? 201 : 200;
+      const status = req.method === 'POST' && r.auth !== 'webhook' ? 201 : 200;   // providers expect a plain 200 OK for webhooks
       if (scope) ctx.db.run('INSERT OR IGNORE INTO idempotency (scope, key, request_hash, status, response, created_at) VALUES (?,?,?,?,?,?)', scope, request.idemKey, reqHash, status, JSON.stringify(out), Date.now());
       return send(status, out, cors);
     } catch (e) {
