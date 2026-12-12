@@ -18,7 +18,7 @@ manifest + Play Data safety now declare the device id and ID documents, iPhone-o
 
 ## Build on a Mac instead
     cd mobile && npm ci
-    HOWFAR_API_BASE=https://api.howfar.com.ng npm run ios      # Xcode 26: set Team, Product → Archive → Distribute
+    HOWFAR_API_BASE=https://api.howfar.com.ng npm run ios      # Xcode 27 (iOS 27 SDK): set Team, Product → Archive → Distribute
     HOWFAR_API_BASE=https://api.howfar.com.ng npm run android  # Android Studio: Build → Generate Signed Bundle
 
 ## Store assets

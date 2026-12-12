@@ -84,6 +84,10 @@ new apps and updates since 31 August 2026; the v2.1 build targeting 35 would be 
 **Xcode 26** (required by App Store Connect since April 2026), Swift Package Manager instead of CocoaPods, and an
 app privacy manifest (`ios/App/App/PrivacyInfo.xcprivacy`). Version 2.2.0 (220).
 
+Since v2.4.0 (iOS build 255 and up) the iOS job runs on GitHub's `xcode-27` runner with **Xcode 27.2 / iOS 27 SDK**:
+Apple warned (ITMS-90725) on build 254, made with the iOS 26.2 SDK, that uploads from April 2027 must use the iOS 27 SDK.
+The workflow fails before archiving if the active iOS SDK is older than 27.
+
 Push a `mobile-v2.2.0` tag or run the **mobile-release** workflow with these GitHub secrets:
 `ANDROID_UPLOAD_KEYSTORE_B64`, `ANDROID_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD`,
 `PLAY_SERVICE_ACCOUNT_JSON`, `APPLE_TEAM_ID`, `APPLE_CERT_P12_B64`, `APPLE_CERT_PASSWORD`, `ASC_KEY_ID`, `ASC_ISSUER_ID`,
