@@ -13,6 +13,12 @@ services:
       REQUIRE_DEVICE: "1"
       OPS_TOKEN: ${OPS_TOKEN}
       IDENTITY_HASH_PEPPER: ${IDENTITY_HASH_PEPPER}
+      # Payments. Empty = sandbox. With STAGE=beta only Paystack TEST keys (sk_test_/pk_test_) are accepted.
+      PAYMENTS_PROVIDER: ${PAYMENTS_PROVIDER:-sandbox}  # sandbox | paystack | flutterwave (top-ups, payouts, account numbers)
+      FUNDING_PROVIDER: ${FUNDING_PROVIDER:-}            # optional: paystack for top-ups only, if Flutterwave keeps payouts
+      PAYSTACK_SECRET_KEY: ${PAYSTACK_SECRET_KEY:-}      # sk_test_… server only
+      PAYSTACK_PUBLIC_KEY: ${PAYSTACK_PUBLIC_KEY:-}      # pk_test_…
+      PAYSTACK_WEBHOOK_SECRET: ${PAYSTACK_WEBHOOK_SECRET:-}  # whsec_… ; webhook URL https://api.howfar.com.ng/v1/callbacks/paystack
     volumes: [ "howfar-data:/data" ]
     expose: [ "8080" ]
   caddy:

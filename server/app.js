@@ -21,6 +21,8 @@ function loadConfig(env = process.env) {
   const stage = env.STAGE || 'sandbox';
   const sandbox = stage !== 'production';
   if (!sandbox && (!env.IDENTITY_HASH_PEPPER || !env.OPS_TOKEN)) throw new Error('Production needs IDENTITY_HASH_PEPPER and OPS_TOKEN set');
+  // Demo stages (sandbox/beta) have a public demo login and a fixed OTP, so they must never hold live money keys.
+  if (sandbox && /^sk_live_/.test(env.PAYSTACK_SECRET_KEY || '')) throw new Error(`STAGE=${stage} must use Paystack test keys (sk_test_…). Live keys need STAGE=production.`);
   const missing = missingConfig(env);
   if (missing.length) throw new Error('Missing provider configuration: ' + missing.join(', '));
   if (!sandbox && (env.PAYMENTS_PROVIDER || 'sandbox') === 'sandbox') throw new Error('STAGE=production needs PAYMENTS_PROVIDER=flutterwave or paystack (and IDENTITY_PROVIDER=dojah)');
@@ -163,9 +165,11 @@ function buildRoutes(ctx) {
       if (!prov || !prov.verifyWebhook(req.headers, req.raw)) throw new MoneyError('unauthorized', 'Bad webhook signature', 401);
       const ev = String(req.body.event || ''); const d = req.body.data || {}; const ref = String(d.reference || '');
       if (ev === 'charge.success' && ref) {
-        const chg = db.one("SELECT id FROM charges WHERE (id = ? OR provider_ref = ?) AND status = 'pending'", ref, ref);
-        if (chg) pay.nudgeCharge(chg.id);
-        else if (d.channel === 'dedicated_nuban' || d.customer?.customer_code) {
+        const chg = db.one('SELECT id, status FROM charges WHERE id = ? OR provider_ref = ?', ref, ref);
+        if (chg) { if (chg.status === 'pending') pay.nudgeCharge(chg.id); }
+        // Not one of our charges: maybe a bank transfer into a dedicated account. verifyTransaction re-checks the channel
+        // with Paystack, so a card payment can never be credited a second time as an inbound transfer.
+        else if (d.channel === 'dedicated_nuban') {
           // Bank transfer into a Paystack dedicated account.
           const code = String(d.customer?.customer_code || '');
           if (code && db.one("SELECT 1 FROM virtual_accounts WHERE provider = 'paystack' AND provider_ref = ?", code)) await ctx.collections.handleInbound(ref, prov).catch(e => ctx.log('va inbound', e.message));

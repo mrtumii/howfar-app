@@ -128,6 +128,12 @@ test('Paystack: dedicated account, inbound verify by customer code, saved-card c
   await assert.rejects(new PaystackProvider({ env: {} }).fund({ ref: 'chg_9', method: 'card', amount: 100, currency: 'NGN', customer: { id: 'u' } }), /PAYSTACK_SECRET_KEY is not set/);
 });
 
+test('config: demo stages refuse live Paystack keys', () => {
+  const { loadConfig } = require('../server/app');
+  assert.throws(() => loadConfig({ STAGE: 'beta', PAYMENTS_PROVIDER: 'paystack', PAYSTACK_SECRET_KEY: 'sk_live_abc' }), /test keys/);
+  assert.doesNotThrow(() => loadConfig({ STAGE: 'beta', PAYMENTS_PROVIDER: 'paystack', PAYSTACK_SECRET_KEY: 'sk_test_abc' }));
+});
+
 test('config: Paystack needs only its secret key; FUNDING_PROVIDER can sit next to Flutterwave', () => {
   assert.deepEqual(missingConfig({ PAYMENTS_PROVIDER: 'paystack' }), ['PAYSTACK_SECRET_KEY']);
   assert.deepEqual(missingConfig({ PAYMENTS_PROVIDER: 'flutterwave', FUNDING_PROVIDER: 'paystack', FLW_SECRET_KEY: 'a', FLW_SECRET_HASH: 'b' }), ['PAYSTACK_SECRET_KEY']);
@@ -235,5 +241,28 @@ test('end to end: PAYMENTS_PROVIDER=paystack credits dedicated-account transfers
     ctx.db.run("INSERT INTO transfers (id, user_id, kind, status, provider_ref, settle_at, rail, created_at, updated_at) VALUES ('tr_hook_test_000001', ?, 'payout', 'processing', 'tr_hook_test_000001', ?, 'NIP', ?, ?)", uid, Date.now() + 3600_000, Date.now(), Date.now());
     await hook({ event: 'transfer.success', data: { reference: 'tr_hook_test_000001' } });
     assert.ok(ctx.db.one("SELECT settle_at FROM transfers WHERE id = 'tr_hook_test_000001'").settle_at <= Date.now());
+  } finally { server.close(); }
+});
+
+test('a repeated card top-up webhook never double-credits through a dedicated account with the same Paystack customer', async () => {
+  const penv = { ...env, PAYMENTS_PROVIDER: 'paystack' };
+  const { ctx, server, send, auth, hook, uid, bal } = await boot(penv, {
+    'POST /transaction/initialize': (u, init) => [200, { status: true, data: { authorization_url: 'https://checkout.paystack.com/a', access_code: 'a', reference: JSON.parse(init.body).reference } }],
+    // Same customer code as the user's dedicated account: Paystack reuses one customer per email.
+    'GET /transaction/verify/*': (u) => [200, verified({ reference: decodeURIComponent(u.pathname.split('/').pop()), customer: { customer_code: 'CUS_same' } })]
+  });
+  try {
+    ctx.db.run('INSERT INTO virtual_accounts (id, user_id, provider, tx_ref, account_number, bank_name, account_name, currency, provider_ref, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+      'va_same', uid, 'paystack', 'va_same', '1234567890', 'Test Bank', 'HOWFAR/BLESSING', 'NGN', 'CUS_same', 'active', Date.now());
+    const before = bal();
+    const chg = await send('POST', '/v1/wallets/fund', { amount: 1000_00, method: 'card' }, auth);
+    const ev = { event: 'charge.success', data: { reference: chg.body.id, channel: 'card', customer: { customer_code: 'CUS_same' } } };
+    await hook(ev); await ctx.payments.tick();
+    assert.equal(bal(), before + 1000_00 - chg.body.fee);
+    await hook(ev); await hook({ ...ev, data: { ...ev.data, channel: 'dedicated_nuban' } }); await ctx.payments.tick();
+    assert.equal(bal(), before + 1000_00 - chg.body.fee, 'no second credit');
+    // Even called directly, the inbound path refuses a card payment (Paystack's verify says channel=card).
+    assert.deepEqual(await ctx.collections.handleInbound(chg.body.id, ctx.providers.payments), { credited: false, reason: 'not_inbound' });
+    assert.equal(bal(), before + 1000_00 - chg.body.fee);
   } finally { server.close(); }
 });
