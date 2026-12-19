@@ -1,0 +1,122 @@
+[
+ {
+  "vp": "android-360",
+  "page": "/",
+  "loadMs": 2035,
+  "overflowX": 0,
+  "ratesText": "\u20a61,537.46\n1 USD \u2192 NGN \u00b7 0.60% markup, shown\n\u00a30.7851\n1 USD \u2192 GBP \u00b7 0.35% markup, ",
+  "errors": []
+ },
+ {
+  "vp": "android-360",
+  "page": "/business",
+  "loadMs": 685,
+  "overflowX": 0,
+  "ratesText": null,
+  "errors": []
+ },
+ {
+  "vp": "android-360",
+  "page": "/agents",
+  "loadMs": 926,
+  "overflowX": 0,
+  "ratesText": null,
+  "errors": []
+ },
+ {
+  "vp": "android-360",
+  "page": "/security",
+  "loadMs": 690,
+  "overflowX": 0,
+  "ratesText": null,
+  "errors": []
+ },
+ {
+  "vp": "android-360",
+  "page": "/support",
+  "loadMs": 685,
+  "overflowX": 0,
+  "ratesText": null,
+  "errors": []
+ },
+ {
+  "vp": "iphone-390",
+  "page": "/",
+  "loadMs": 677,
+  "overflowX": 0,
+  "ratesText": "\u20a61,536.79\n1 USD \u2192 NGN \u00b7 0.60% markup, shown\n\u00a30.7847\n1 USD \u2192 GBP \u00b7 0.35% markup, ",
+  "errors": []
+ },
+ {
+  "vp": "iphone-390",
+  "page": "/business",
+  "loadMs": 29,
+  "overflowX": 0,
+  "ratesText": null,
+  "errors": []
+ },
+ {
+  "vp": "iphone-390",
+  "page": "/agents",
+  "loadMs": 23,
+  "overflowX": 0,
+  "ratesText": null,
+  "errors": []
+ },
+ {
+  "vp": "iphone-390",
+  "page": "/security",
+  "loadMs": 24,
+  "overflowX": 0,
+  "ratesText": null,
+  "errors": []
+ },
+ {
+  "vp": "iphone-390",
+  "page": "/support",
+  "loadMs": 23,
+  "overflowX": 0,
+  "ratesText": null,
+  "errors": []
+ },
+ {
+  "vp": "desktop-1280",
+  "page": "/",
+  "loadMs": 315,
+  "overflowX": 0,
+  "ratesText": "\u20a61,536.6\n1 USD \u2192 NGN \u00b7 0.60% markup, shown\n\u00a30.7846\n1 USD \u2192 GBP \u00b7 0.35% markup, s",
+  "errors": []
+ },
+ {
+  "vp": "desktop-1280",
+  "page": "/business",
+  "loadMs": 27,
+  "overflowX": 0,
+  "ratesText": null,
+  "errors": []
+ },
+ {
+  "vp": "desktop-1280",
+  "page": "/agents",
+  "loadMs": 25,
+  "overflowX": 0,
+  "ratesText": null,
+  "errors": []
+ },
+ {
+  "vp": "desktop-1280",
+  "page": "/security",
+  "loadMs": 26,
+  "overflowX": 0,
+  "ratesText": null,
+  "errors": []
+ },
+ {
+  "vp": "desktop-1280",
+  "page": "/support",
+  "loadMs": 20,
+  "overflowX": 0,
+  "ratesText": null,
+  "errors": []
+ }
+]
