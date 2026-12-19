@@ -4,11 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Help and complaints · Howfar</title>
-<meta name="description" content="Contact Howfar support, report a problem with a transaction, or make a complaint.">
-<meta name="theme-color" content="#0b0c18">
+<meta name="description" content="Get help from a real person: a case number at once, a reply within 2 hours for money problems and 8 hours for everything else.">
+<link rel="canonical" href="https://www.howfar.com.ng/support">
+<meta name="theme-color" content="#120f26">
 <meta property="og:title" content="Help and complaints · Howfar"><meta property="og:description" content="Contact Howfar support, report a problem with a transaction, or make a complaint."><meta property="og:image" content="/img/og.png">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="/app/apple-touch-icon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/site.css">
@@ -16,30 +18,41 @@
 <script src="/site.js"></script>
 </head>
 <body>
+<p class="beta" id="beta" role="status">Howfar is in beta. You can try every screen, but no real money moves yet.</p>
 <header class="nav"><div class="wrap">
-<a class="brand" href="/"><i>H</i>Howfar</a>
+<a class="brand" href="/"><img src="/icon.svg" alt="" width="32" height="32">Howfar</a>
 <nav class="links" id="links"><a href="/">Personal</a><a href="/business">Business</a><a href="/agents">Agents</a><a href="/security">Security</a><a href="/support" aria-current="page">Help</a></nav>
 <a class="btn ghost small cta-signin" href="/app/">Sign in</a>
-<a class="btn primary small cta-signin" href="/app/#/home">Open account</a>
+<a class="btn primary small cta-signin" href="/app/">Open account</a>
 <button class="menu" aria-label="Menu" aria-expanded="false" aria-controls="links"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
 </div></header>
 <main>
 
 <div class="wrap prose" style="padding:56px 20px">
 <h1>Help and complaints</h1>
-<p class="lead">We reply within one business day. Problems with money in transit are handled first.</p>
-<div class="grid two" style="margin:24px 0"><div class="card"><div class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg></div><h3>In the app</h3><p>Open the transaction in Activity for its reference and status. Most transfers and bills resolve or refund automatically within 24 hours.</p></div>
-<div class="card"><div class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></div><h3>Email</h3><p><a href="mailto:support@howfar.com.ng">support@howfar.com.ng</a>. Include the transaction reference, never your PIN or one-time code.</p></div></div>
-<h2>Making a complaint</h2><p>If we have not resolved your complaint within the time stated in our terms, you can escalate it to our partner bank and to the Central Bank of Nigeria's Consumer Protection Department, or to the Federal Competition and Consumer Protection Commission for loans.</p>
-<h2>Lost phone or suspected fraud</h2><p>Email us with the subject "Block my account" from the email on your account, or call the number in the app. We freeze the account first and investigate after.</p>
-<h2>Delete your account</h2><p>In the app: Me → Close my account. Balances must be zero. We keep transaction records for the period the law requires.</p>
+<p class="lead">A real person replies, by a time we tell you up front. Problems with money come first.</p>
+<div class="grid two" style="margin:24px 0">
+<div class="card"><div class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg></div><h3>Fastest: Get help in the app</h3><p>Open the transaction in Activity and tap <b>Get help</b>, or <b>Question this</b> on any charge. It takes under 30 seconds. You get a case number at once, and the case stays on that transaction until it is closed.</p></div>
+<div class="card"><div class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4z"/><path d="M4 7l8 6 8-6"/></svg></div><h3>Email</h3><p><a href="mailto:support@howfar.com.ng">support@howfar.com.ng</a>. Include the transaction reference or your case number. Never send your PIN or a one-time code: Howfar will never ask for them.</p></div>
+</div>
+<h2>When we reply</h2>
+<div class="grid two" style="margin:12px 0 8px">
+<div class="card"><span class="status beta">Money problems</span><h3 style="margin-top:10px">Within 2 hours</h3><p>A transfer that has not arrived, a bill or token that did not come, money held, or a charge you don't recognise.</p></div>
+<div class="card"><span class="status soon">Everything else</span><h3 style="margin-top:10px">Within 8 hours</h3><p>Account questions, limits, verification, business and agent questions.</p></div>
+</div>
+<p>Your case shows who owns it and the time they will reply by. If we miss that time, we say so on the case, move it to the front of the queue and alert a team lead.</p>
+<h2>A transfer or bill that hasn't arrived</h2><p>Open it in Activity. Every transfer ends as <b>Delivered</b>, with the bank's session ID you can show the receiving bank, or <b>Returned to you</b>, with the money back in your wallet. If the bank is slow, the receipt says so and what happens next. For bills, your token stays on the receipt.</p>
+<h2>Money held for a check</h2><p>Your home screen shows what is held, the reason, what you can do (often a selfie and your BVN or NIN), and the time a person will decide, within 60 minutes. Money that is not under review keeps moving.</p>
+<h2>New phone or lost phone</h2><p>On a new phone, sign in with your number and PIN and you can send up to ₦20,000 straight away. A selfie that matches your BVN or NIN photo gives you full limits and signs your old phone out. We text your number when that happens.</p><p>Lost your phone or suspect fraud? Email us with the subject "Block my account" from the email on your account. We freeze the account first and investigate after.</p>
+<h2>Making a complaint</h2><p>If we have not resolved your complaint within the time stated in our terms, you can escalate it to the Central Bank of Nigeria's Consumer Protection Department, or to the Federal Competition and Consumer Protection Commission for loans.</p>
+<h2>Delete your account</h2><p>In the app: Profile, then Close my account. Balances must be zero. We keep transaction records for the period the law requires.</p>
 </div>
 </main>
 <footer><div class="wrap">
 <div class="cols">
-<div><a class="brand" href="/"><i>H</i>Howfar</a><p>One account for your naira and the world: bills, savings circles, loans, cash agents and global transfers.</p></div>
+<div><a class="brand" href="/"><img src="/icon.svg" alt="" width="32" height="32">Howfar</a><p>One account for your naira and the world: bills, savings circles, loans, cash agents and global transfers.</p></div>
 <div><h4>Product</h4><a href="/app/">Web app</a><a href="/#download">iPhone and Android</a><a href="/business">Payments API</a><a href="/agents">Become an agent</a></div>
-<div><h4>Company</h4><a href="/security">Security</a><a href="/support">Help and complaints</a><a href="mailto:support@howfar.com.ng">support@howfar.com.ng</a></div>
+<div><h4>Company</h4><a href="/#fixes">What we fixed</a><a href="/security">Security</a><a href="/support">Help and complaints</a><a href="mailto:support@howfar.com.ng">support@howfar.com.ng</a></div>
 <div><h4>Legal</h4><a href="/privacy">Privacy policy</a><a href="/terms">Terms of use</a></div>
 </div>
 <p class="licence" id="licence">Licensing details are shown here once Howfar's partner bank and licences are confirmed.</p>
