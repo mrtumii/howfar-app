@@ -1,0 +1,12 @@
+{
+  "name": "Howfar",
+  "short_name": "Howfar",
+  "start_url": "/app/",
+  "icons": [
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "theme_color": "#120f26",
+  "background_color": "#120f26",
+  "display": "standalone"
+}
