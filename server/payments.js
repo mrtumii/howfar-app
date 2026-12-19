@@ -291,7 +291,8 @@ class Payments {
       const risk = this.ctx.risk.score({ userId: user.id, amountUsd: send / factor(src) * this.fx.mid(src, 'USD'), destCountry: country, beneficiaryName: beneficiary.name, beneficiaryKey: detailsKey, kind: 'payout' });
       if (risk.decision === 'block') {
         this.core.audit(user.id, 'transfer.blocked', rail, risk);
-        throw new MoneyError('blocked_by_risk', 'This transfer cannot be completed. Contact support if you think this is a mistake.', 403, { reasons: risk.reasons.map(x => x.code) });
+        // No money moves and nothing is held. The reason codes stay internal (no tipping-off), but the user gets a way to a person.
+        throw new MoneyError('blocked_by_risk', 'We cannot send this transfer. No money left your wallet and the rest of your account works as normal. Tap Get help and a person will look at it.', 403, { help_topic: 'account_locked' });
       }
       const entries = [
         { account: this.ledger.wallet(user.id, src), dir: 'D', amount: send + fee, currency: src }
@@ -308,11 +309,12 @@ class Payments {
       const review = risk.decision === 'review';
       const timeline = [{ status: 'initiated', at: now(), note: `Debited ${format(send + fee, src)}` }];
       const providerRef = null, providerState = null, settleAt = review ? null : now();
-      if (review) timeline.push({ status: 'in_review', at: now(), note: 'Held for a quick compliance check' });
+      if (review) timeline.push({ status: 'in_review', at: now(), note: 'Held for a check. Only this amount is held; the rest of your money works as normal' });
       const ben = { ...beneficiary, key: detailsKey };
       this.db.run(`INSERT INTO transfers (id, user_id, kind, rail, status, source_ccy, dest_ccy, send_amount, receive_amount, fee, fx_rate, fx_quote_id, beneficiary, note, eta_seconds, settle_at, txn_id, provider_ref, provider_state, risk_score, risk_reasons, timeline, created_at, updated_at)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, trId, user.id, international ? 'international' : 'bank', rail, review ? 'in_review' : 'queued', src, dst, send, receive, fee, rate, quoteId,
         JSON.stringify(ben), note || null, r.eta, settleAt, t.id, providerRef, providerState, risk.score, JSON.stringify(risk.reasons), JSON.stringify(timeline), now(), now());
+      if (review) this.ctx.holds?.openForTransfer({ id: trId, user_id: user.id, amount: send + fee, currency: src }, risk.reasons);
       this.saveBeneficiary(user, rail, dst, ben);
       return this.presentTransfer(this.db.one('SELECT * FROM transfers WHERE id = ?', trId));
     });
@@ -429,8 +431,9 @@ class Payments {
     if (!tr) throw new MoneyError('not_found', 'No transfer in review with that id', 404);
     const timeline = JSON.parse(tr.timeline);
     this.core.audit(actor, 'transfer.review.' + decision, trId, {});
+    this.ctx.holds?.close('transfer', trId, decision === 'approve' ? 'released' : 'declined', actor);
     if (decision === 'approve') {
-      timeline.push({ status: 'approved', at: now(), note: 'Compliance check passed' });
+      timeline.push({ status: 'approved', at: now(), note: String(actor).startsWith('self:') ? 'You confirmed it was you. Released' : 'Checked by a person and released' });
       this.db.run("UPDATE transfers SET status = 'queued', settle_at = ?, timeline = ?, updated_at = ? WHERE id = ?", now(), JSON.stringify(timeline), now(), trId);
       await this.dispatch(trId);
     } else {
@@ -450,12 +453,16 @@ class Payments {
     switch (t.status) {
       case 'settled': return st.session_id ? `Delivered to ${name}. Give them session ID ${st.session_id} if their bank asks.` : `Delivered to ${name}.`;
       case 'reversed': return `Not delivered. ${total} is back in your wallet.`;
-      case 'in_review': return 'Held for a quick compliance check. Your money has not left Howfar.';
+      case 'in_review': { const h = this.ctx.holds?.forRef('transfer', t.id); return h ? this.ctx.holds.view(h).message : 'Held for a check. Your money has not left Howfar.'; }
       case 'processing': return st.escalated_at ? 'Our team is chasing the receiving bank. Your money is safe and you will hear from us within 1 working day.'
         : st.delayed_at ? `The receiving bank is slow to confirm. We will confirm delivery or return ${total} by ${lagosTime(st.resolve_by)}.`
         : `On its way to ${name}.`;
       default: return `On its way to ${name}.`;
     }
+  }
+  holdFor(t) {
+    const h = this.ctx.holds?.forRef('transfer', t.id);
+    return h ? this.ctx.holds.view(h) : null;
   }
   presentTransfer(t) {
     const ben = JSON.parse(t.beneficiary || '{}'); delete ben.key;
@@ -465,7 +472,7 @@ class Payments {
       send_amount: t.send_amount, fee: t.fee, total_debit: t.send_amount + t.fee, receive_amount: t.receive_amount, fx_rate: t.fx_rate, beneficiary: ben, note: t.note,
       eta_seconds: t.eta_seconds, failure_reason: t.failure_reason, timeline: JSON.parse(t.timeline || '[]').map(x => ({ ...x, at: new Date(x.at).toISOString() })),
       tracking_ref: t.provider_ref, session_id: st.session_id || null, status_message: this.statusMessage(t, st),
-      resolve_by: st.resolve_by ? new Date(st.resolve_by).toISOString() : null, created_at: new Date(t.created_at).toISOString()
+      resolve_by: st.resolve_by ? new Date(st.resolve_by).toISOString() : null, hold: this.holdFor(t), created_at: new Date(t.created_at).toISOString()
     };
   }
 
@@ -569,6 +576,7 @@ class Payments {
       if (this.products) await this.products.tick();
       if (this.gateway) await this.gateway.tick();
       if (this.ctx.support) this.ctx.support.tick();
+      if (this.ctx.holds) this.ctx.holds.tick();
     } finally { this._ticking = false; }
   }
 }

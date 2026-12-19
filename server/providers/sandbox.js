@@ -129,10 +129,11 @@ class SandboxProvider {
   }
   async verifyBill(ref) { return (this.billState && this.billState.get(ref)) || { status: 'successful' }; }
   // ---- identity ----
-  async identity({ type, value, selfie }) {
-    // ending 9 = watch-listed, ending 0 = name mismatch (review)
+  async identity({ type, value, selfie, selfie_image }) {
+    // ending 9 = watch-listed, ending 0 = name mismatch (review); selfie containing OTHERFACE = face does not match the ID photo
     if (value.endsWith('9')) return { status: 'rejected', reason: 'watch_listed' };
     if (value.endsWith('0')) return { status: 'review', reason: 'name_mismatch' };
+    if (String(selfie_image || '').includes('OTHERFACE')) return { status: 'verified', confidence: 31.2, selfie_passed: false };
     return { status: 'verified', confidence: selfie ? 96.4 : null };
   }
   // Sandbox images are not analysed. The image text decides the outcome so tests and demos can reach every branch:

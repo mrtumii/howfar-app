@@ -9,3 +9,4 @@ One line per agent run: date, agent, what shipped or broke, one lesson.
 - 2026-12-19 builder+tester: complaint 2 (bills): status messages, one delay notice with refund deadline, token requery for paid-but-no-token meters, ops stuck-bills list. Lesson: a paid prepaid bill without a token is not done.
 - 2026-12-19 builder+tester: complaint 1: in-app help with case number, named owner, 2h/8h reply promise, ops queue + overdue flag. Lesson: the promise is only as good as the person staffing the queue.
 - 2026-12-19 builder+tester: staff screen at /staff/ for replying to help requests. Lesson: check every el() call passes attrs first.
+- 2026-12-19 builder+tester: complaint 3: visible holds (amount, plain reason, next step, decide-by time), self-release with NIN/BVN + live selfie, escalation without auto-release, neutral reason for compliance hits. Lesson: say why, but never which compliance rule fired.
