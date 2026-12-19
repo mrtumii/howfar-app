@@ -271,10 +271,36 @@ function openConfirmPhone() {
       } catch (e) { toast(e.message, true); }
     } }, 'Check and confirm')]);
 }
+// ---------- one line of history: why, how you agreed, the fee, and "Question this" (complaints.md #5) ----------
+function openTxn(r) {
+  sheet((close) => [
+    h('div.muted.small', new Date(r.created_at).toLocaleString()),
+    h('h2', { style: { margin: '4px 0' } }, r.title),
+    h('div', { style: { fontSize: '26px', fontWeight: 650 } }, money(r.direction === 'in' ? r.amount : -r.amount, r.currency, { sign: true })),
+    r.status && r.status !== 'settled' ? h('div', { style: { marginTop: '6px' } }, statusBadge(r.status)) : null,
+    r.reason ? [h('h4', 'What it was'), h('p.small', r.reason)] : null,
+    r.fee ? [h('h4', 'Fee'), h('p.small', `${money(r.fee, r.currency)} of this was our fee. ${r.fee_note || ''}`)] : r.direction === 'out' ? [h('h4', 'Fee'), h('p.small', 'No fee.')] : null,
+    r.how_agreed ? [h('h4', 'How you agreed'), h('p.small', r.how_agreed)] : null,
+    r.automatic ? h('p.small.faint', 'This was automatic. See and stop automatic payments in Profile, Automatic payments.') : null,
+    h('p.faint.small', 'Ref ' + r.transaction_id),
+    r.transfer_id ? h('button.btn.ghost', { style: { marginTop: '8px' }, onclick: () => { close(); go('transfer/' + r.transfer_id); } }, 'Track this transfer') : null,
+    r.direction === 'out' ? h('button.btn', { style: { marginTop: '8px' }, onclick: () => { close(); window.HFApp.openHelp({ kind: 'txn', id: r.transaction_id, label: `${money(r.amount, r.currency)} · ${r.title}` }, 'charge'); } }, icon('sparkle', 18), 'Question this') : null].flat().filter(x => x != null && x !== false));
+}
+function consentsScreen() {
+  const box = h('div', h('div.empty', h('span.spinner')));
+  api('GET', '/v1/me/consents').then(r => box.replaceChildren(r.data.length ? h('div.list', r.data.map(c => h('div.item', h('div.grow', h('strong', c.label),
+    h('div.faint.small', `${c.takes} Since ${new Date(c.since).toLocaleDateString()}.`), c.note ? h('div.faint.small', c.note) : null),
+    c.can_turn_off ? h('button.btn.small.ghost', { onclick: (e) => withBusy(e.currentTarget, async () => {
+      if (c.kind === 'ajo_auto_debit') await api('POST', `/v1/ajo/${c.ref}/auto-debit`, { on: false });
+      else { const pin = await askPin('Turn off', c.label); if (!pin) return; await api('POST', `/v1/payment-methods/${c.ref}/autocollect`, { enabled: false, pin }); }
+      toast('Turned off'); render(); }) }, 'Turn off') : null)))
+    : h('div.card.empty', 'Nothing can take money from your wallet automatically. Every payment needs your PIN or your card.'))).catch(e => box.replaceChildren(h('div.empty', e.message)));
+  return h('div.screen', topbar('Automatic payments', { back: 'profile' }), h('p.small.muted', 'Everything you have allowed to take money without asking each time. Howfar never adds a charge you did not see first.'), box);
+}
 function tile(ic, title, sub, onclick) { return h('button.tile', { onclick }, h('div.ic', icon(ic)), h('div', h('strong', title), h('div.faint.small', sub))); }
 function activityList(rows) {
   if (!rows.length) return h('div.list', h('div.empty', 'No activity yet. Add money to get started.'));
-  return h('div.list', rows.map(r => h('button.item', { onclick: () => r.transfer_id ? go('transfer/' + r.transfer_id) : null },
+  return h('div.list', rows.map(r => h('button.item', { onclick: () => openTxn(r) },
     h('div.avatar', icon(r.direction === 'in' ? 'down' : r.type === 'FX_CONVERT' ? 'swap' : r.type === 'CARD_SPEND' ? 'card' : 'send', 18)),
     h('div.grow', h('div', { style: { fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, r.title), h('div.faint.small', `${ago(r.created_at)}${r.rail ? ' · ' + r.rail.replace('_', ' ') : ''}`)),
     h('div', { style: { textAlign: 'right' } }, h('div.amt' + (r.direction === 'in' ? '.good' : ''), money(r.direction === 'in' ? r.amount : -r.amount, r.currency, { sign: true })), ['processing', 'in_review', 'reversed'].includes(r.status) ? statusBadge(r.status) : null))));
@@ -670,6 +696,7 @@ function profileScreen() {
     h('h3', 'Howtag'), h('div.card', h('div.row', handle, h('button.btn.small', { onclick: (e) => withBusy(e.currentTarget, async () => { await api('PATCH', '/v1/me', { handle: handle.value }); await loadAll(); toast('Howtag updated'); render(); }) }, 'Save'))),
     h('h3', 'Money in and auto-pay'), h('div.list', h('button.item', { onclick: () => go('autopay') }, h('div.avatar', icon('bank', 18)), h('div.grow', h('strong', 'Account number, cards and direct debit'), h('div.faint.small', 'Fund by bank transfer, manage saved cards and auto-pay consent')), icon('chev', 18))),
     S.meta?.licence_line ? h('p.faint.small', { style: { margin: '10px 2px' } }, S.meta.licence_line) : null,
+    h('h3', 'Payments'), h('div.list', h('button.item', { onclick: () => go('consents') }, h('div.avatar', icon('shield', 18)), h('div.grow', h('strong', 'Automatic payments'), h('div.faint.small', 'See and stop anything that can take money without your PIN')), icon('chev', 18))),
     h('h3', 'Help'), h('div.list', h('button.item', { onclick: () => window.HFApp.openHelp(null) }, h('div.avatar', icon('sparkle', 18)), h('div.grow', h('strong', 'Help and support'), h('div.faint.small', 'A person replies, with a promised time')), icon('chev', 18))),
     h('h3', 'Security'), h('div.list',
       h('button.item', { onclick: async () => { const cur = await askPin('Current PIN'); if (!cur) return; const p1 = await askPin('New PIN'); if (!p1) return; try { await api('POST', '/v1/me/pin', { pin: p1, current_pin: cur }); toast('PIN changed'); } catch (e) { toast(e.message, true); } } }, h('div.avatar', icon('key', 18)), h('div.grow', h('strong', 'Change PIN'), h('div.faint.small', 'Locks for 15 minutes after 5 wrong tries')), icon('chev', 18)),
@@ -769,7 +796,7 @@ function render() {
   document.querySelectorAll('.scrim').forEach(s => s.remove());
   if (!token.get() || !S.user || S.auth.step === 'pin') { app.replaceChildren(authScreen()); return; }
   const r = route();
-  const screens = { ...window.HFApp.screens, home: homeScreen, add: addScreen, receive: receiveScreen, send: sendScreen, exchange: exchangeScreen, activity: activityScreen, transfer: () => transferScreen(r.arg), cards: cardsScreen, vaults: vaultsScreen, verify: verifyScreen, profile: profileScreen, business: businessScreen, notifications: notificationsScreen, qr: qrScreen, rates: ratesScreen };
+  const screens = { ...window.HFApp.screens, home: homeScreen, add: addScreen, receive: receiveScreen, send: sendScreen, exchange: exchangeScreen, activity: activityScreen, transfer: () => transferScreen(r.arg), cards: cardsScreen, vaults: vaultsScreen, verify: verifyScreen, consents: consentsScreen, profile: profileScreen, business: businessScreen, notifications: notificationsScreen, qr: qrScreen, rates: ratesScreen };
   const screen = (screens[r.name] || homeScreen)();
   if (r.name === 'home') every(6000, async () => { if (await refreshLight() && route().name === 'home' && !document.querySelector('.scrim')) render(); });
   app.replaceChildren(screen, h('nav.tabbar', TABS.map(([k, ic, label]) => h('button' + (r.name === k ? '.on' : ''), { onclick: () => { if (k === 'send') S.send = null; go(k); }, 'aria-label': label }, icon(ic, 22), label))));

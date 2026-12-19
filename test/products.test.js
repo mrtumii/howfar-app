@@ -70,7 +70,7 @@ test('loans: scored offer, disbursement, interest-first repayment, auto-debit wh
 test('ajo: circle fills, rounds collect, the pot rotates, auto-debit when due', async () => {
   const circle = ctx.products.createCircle(amina, { name: 'Market women', contribution: 10_000_00, frequency: 'weekly', size: 3 });
   ctx.products.joinCircle(blessing, { code: circle.join_code });
-  const started = ctx.products.joinCircle(nkechi, { code: circle.join_code });
+  const started = ctx.products.joinCircle(nkechi, { code: circle.join_code, auto_debit: true }, '2580'); // nkechi opts in to auto-debit
   assert.equal(started.status, 'active');
   const a0 = bal(amina);
   ctx.products.contribute(amina, circle.id, '2580');

@@ -103,7 +103,7 @@
         el('p.small', {}, `${c.topic_label} · ${c.user?.name || 'Customer'} (${c.user?.phone || 'no phone'}, tier ${c.user?.tier ?? '?'})`),
         c.status === 'open' ? el('p.small' + (c.overdue ? '.bad' : ''), {}, `Reply by ${new Date(c.reply_by).toLocaleString()} · ${left(c.reply_by)}`) : null),
       t ? el('div.card', {}, el('strong', {}, 'Transaction'),
-        el('p.small', {}, t.type === 'transfer' ? `${naira(t.total_debit)} to ${t.beneficiary?.name} · ${t.status}` : t.type === 'bill' ? `${t.item} for ${t.customer} · ${naira(t.amount + t.fee)} · ${t.status}` : `${t.method} top-up ${naira(t.amount)} · ${t.status}`),
+        el('p.small', {}, t.type === 'transfer' ? `${naira(t.total_debit)} to ${t.beneficiary?.name} · ${t.status}` : t.type === 'bill' ? `${t.item} for ${t.customer} · ${naira(t.amount + t.fee)} · ${t.status}` : t.type === 'txn' ? `${t.kind} · ${t.direction === 'out' ? '-' : '+'}${naira(t.amount)}${t.fee ? ' (fee ' + naira(t.fee) + ')' : ''} · ${t.how_agreed || 'money in'}` : `${t.method} top-up ${naira(t.amount)} · ${t.status}`),
         t.status_message ? el('p.small.muted', {}, t.status_message) : null,
         el('p.small.faint', {}, [t.id, t.session_id && `session ${t.session_id}`, t.tracking_ref && `ref ${t.tracking_ref}`, t.provider_ref && `provider ${t.provider_ref}`, t.token && `token ${t.token}`].filter(Boolean).join(' · '))) : null,
       el('div.card', {}, c.messages.map(m => el('div.msg.' + m.author, {}, el('div.small', { style: { fontWeight: 600 } }, m.author === 'user' ? (c.user?.name || 'Customer') : m.author === 'agent' ? `${m.name} (staff)` : 'Automatic'), m.body, el('div.faint.small', {}, new Date(m.at).toLocaleString())))),

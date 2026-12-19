@@ -127,7 +127,7 @@ class Products {
         // Debit the customer now so the money cannot be spent on the walk to the counter.
         this.core.checkPin(user, pin);
         this.core.assertCanSpend(user, amount + fee, 'NGN');
-        txnId = this.ledger.post({ type: 'AGENT_CASH_OUT_HOLD', userId: user.id, ref: cid, entries: [
+        txnId = this.ledger.post({ type: 'AGENT_CASH_OUT_HOLD', userId: user.id, ref: cid, consent: { kind: 'pin' }, entries: [
           { account: this.ledger.wallet(user.id, 'NGN'), dir: 'D', amount: amount + fee, currency: 'NGN' },
           { account: this.ledger.sys('agent_hold', 'NGN'), dir: 'C', amount: amount + fee, currency: 'NGN' }] }).id;
       } else {
@@ -151,7 +151,7 @@ class Products {
       let t;
       if (row.kind === 'cash_in') {
         // Agent received cash, so their e-float pays the customer. Fee splits between agent and Howfar.
-        t = this.ledger.post({ type: 'AGENT_CASH_IN', userId: row.user_id, ref: row.id, idempotencyKey: 'agent:' + row.id, meta: { agent: a.business_name }, entries: [
+        t = this.ledger.post({ type: 'AGENT_CASH_IN', userId: row.user_id, ref: row.id, idempotencyKey: 'agent:' + row.id, meta: { agent: a.business_name }, consent: { kind: 'pin', by: 'agent' }, entries: [
           { account: this.ledger.wallet(a.user_id, 'NGN'), dir: 'D', amount: row.amount - row.commission, currency: 'NGN' },
           { account: this.ledger.wallet(row.user_id, 'NGN'), dir: 'C', amount: row.amount - row.fee, currency: 'NGN' },
           ...(row.fee - row.commission ? [{ account: this.ledger.sys('fees', 'NGN'), dir: 'C', amount: row.fee - row.commission, currency: 'NGN' }] : [])] });
@@ -292,7 +292,8 @@ class Products {
     const entries = [{ account: this.ledger.wallet(userId, 'NGN'), dir: 'D', amount: applied, currency: 'NGN' }];
     if (pPrin) entries.push({ account: 'loan:' + l.id, dir: 'C', amount: pPrin, currency: 'NGN' });
     if (pInt) entries.push({ account: this.ledger.sys('interest', 'NGN'), dir: 'C', amount: pInt, currency: 'NGN' });
-    this.ledger.post({ type: 'LOAN_REPAY', userId, ref: l.id, entries, meta: { auto } });
+    const lt = this.ledger.post({ type: 'LOAN_REPAY', userId, ref: l.id, entries, meta: { auto }, consent: auto ? { kind: 'mandate', ref: 'loan:' + l.id, since: l.consent_at } : { kind: 'pin' } });
+    if (auto) this.core.notify(userId, 'debit', `${format(applied, 'NGN')} loan repayment taken`, `Your instalment was due. You agreed to automatic repayment when you took the loan on ${lagosDate(l.consent_at || l.created_at)}. Tap Question this in your history if it looks wrong.`, lt.id);
     const done = ins.every(i => i.paid_at);
     const overdue = !done && ins.some(i => !i.paid_at && i.due_at < now());
     this.db.run('UPDATE loans SET installments = ?, status = ?, updated_at = ? WHERE id = ?', JSON.stringify(ins), done ? 'repaid' : overdue ? 'overdue' : 'active', now(), l.id);
@@ -316,31 +317,61 @@ class Products {
   }
 
   // ======================= AJO =======================
-  createCircle(user, { name, contribution, frequency = 'weekly', size }) {
+  createCircle(user, { name, contribution, frequency = 'weekly', size, auto_debit } = {}, pin) {
     this.feature('ajo');
     if (!name || String(name).trim().length < 2) throw new MoneyError('invalid_name', 'Name the circle');
     assertAmount(contribution, 'contribution');
     if (!AJO_PERIOD[frequency]) throw new MoneyError('invalid_frequency', 'frequency is daily, weekly or monthly');
     size = Number(size); if (!Number.isInteger(size) || size < 2 || size > 30) throw new MoneyError('invalid_size', 'A circle has 2 to 30 members');
     if (user.tier < 2 && !this.ctx.config.sandbox) throw new MoneyError('tier_required', 'Verify your BVN or NIN to join Ajo circles', 403);
+    const autoAt = this.ajoAutoConsent(user, auto_debit, pin);
     const cid = id('ajo');
     let code; do { code = code6().replace('-', ''); } while (this.db.one('SELECT 1 FROM ajo_circles WHERE join_code = ?', code));
     this.db.tx(() => {
       this.db.run('INSERT INTO ajo_circles (id, owner_id, name, contribution, frequency, size, join_code, status, created_at) VALUES (?,?,?,?,?,?,?,?,?)', cid, user.id, String(name).trim(), contribution, frequency, size, code, 'forming', now());
       this.ledger.ensureAccount('ajo:' + cid, 'LIABILITY', 'NGN', { name: 'Ajo pot ' + name });
-      this.db.run('INSERT INTO ajo_members (circle_id, user_id, position, joined_at) VALUES (?,?,?,?)', cid, user.id, 1, now());
+      this.db.run('INSERT INTO ajo_members (circle_id, user_id, position, joined_at, auto_debit_at) VALUES (?,?,?,?,?)', cid, user.id, 1, now(), autoAt);
     });
     return this.circleView(cid, user.id);
   }
-  joinCircle(user, { code }) {
+  // complaints.md #5: every standing permission to take money, in one place, with the day it was given and how to stop it.
+  consents(user) {
+    const day = ms => new Date(ms).toISOString();
+    const out = [];
+    for (const l of this.db.all("SELECT * FROM loans WHERE user_id = ? AND status IN ('active','overdue')", user.id))
+      out.push({ kind: 'loan_auto_repay', ref: l.id, label: `Loan repayments (${format(l.principal + l.interest, 'NGN')} total)`, since: day(l.consent_at || l.created_at),
+        takes: 'Each instalment on its due date, from your wallet.', can_turn_off: false, note: 'Part of the loan you accepted. Repay early any time to stop it.' });
+    for (const m of this.db.all("SELECT m.*, c.name, c.contribution, c.frequency, c.status FROM ajo_members m JOIN ajo_circles c ON c.id = m.circle_id WHERE m.user_id = ? AND m.auto_debit_at IS NOT NULL AND c.status IN ('forming','active')", user.id))
+      out.push({ kind: 'ajo_auto_debit', ref: m.circle_id, label: `Ajo: ${m.name}`, since: day(m.auto_debit_at), takes: `${format(m.contribution, 'NGN')} ${m.frequency} when due.`, can_turn_off: true, note: null });
+    for (const pm of this.db.all("SELECT * FROM payment_methods WHERE user_id = ? AND autocollect = 1 AND status != 'revoked'", user.id))
+      out.push({ kind: 'auto_collect', ref: pm.id, label: `Top up from ${pm.label}`, since: day(pm.consent_at || pm.created_at), takes: `Only to cover a loan or Ajo payment you owe${pm.max_amount ? ', up to ' + format(pm.max_amount, 'NGN') : ''}.`, can_turn_off: true, note: null });
+    return out;
+  }
+  // Auto-debit for Ajo is opt-in, given with the PIN, and recorded with its time. Without it the member gets a reminder to pay.
+  ajoAutoConsent(user, on, pin) {
+    if (on !== true) return null;
+    this.core.checkPin(user, pin);
+    this.core.audit(user.id, 'consent.ajo_auto_debit', null, { on: true });
+    return now();
+  }
+  setAjoAutoDebit(user, cid, { on }, pin) {
+    const mem = this.db.one('SELECT * FROM ajo_members WHERE circle_id = ? AND user_id = ?', cid, user.id);
+    if (!mem) throw new MoneyError('not_member', 'You are not in this circle', 403);
+    const at = on === true ? this.ajoAutoConsent(user, true, pin) : null;
+    if (on !== true) this.core.audit(user.id, 'consent.ajo_auto_debit', cid, { on: false });
+    this.db.run('UPDATE ajo_members SET auto_debit_at = ? WHERE circle_id = ? AND user_id = ?', at, cid, user.id);
+    return this.circleView(cid, user.id);
+  }
+  joinCircle(user, { code, auto_debit } = {}, pin) {
     this.feature('ajo');
     const c = this.db.one('SELECT * FROM ajo_circles WHERE join_code = ?', String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
     if (!c) throw new MoneyError('not_found', 'No circle with that code', 404);
     if (c.status !== 'forming') throw new MoneyError('circle_closed', 'This circle has already started');
     if (this.db.one('SELECT 1 FROM ajo_members WHERE circle_id = ? AND user_id = ?', c.id, user.id)) throw new MoneyError('already_member', 'You are already in this circle', 409);
+    const autoAt = this.ajoAutoConsent(user, auto_debit, pin);
     const n = this.db.one('SELECT COUNT(*) n FROM ajo_members WHERE circle_id = ?', c.id).n;
     this.db.tx(() => {
-      this.db.run('INSERT INTO ajo_members (circle_id, user_id, position, joined_at) VALUES (?,?,?,?)', c.id, user.id, n + 1, now());
+      this.db.run('INSERT INTO ajo_members (circle_id, user_id, position, joined_at, auto_debit_at) VALUES (?,?,?,?,?)', c.id, user.id, n + 1, now(), autoAt);
       if (n + 1 === c.size) {
         this.db.run("UPDATE ajo_circles SET status = 'active', cycle = 1, next_due_at = ? WHERE id = ?", now() + AJO_PERIOD[c.frequency], c.id);
         for (const m of this.members(c.id)) this.core.notify(m.user_id, 'ajo', `${c.name} has started`, `Contribute ${format(c.contribution, 'NGN')} each ${c.frequency.replace('ly', '').replace('dai', 'day')}. You collect in round ${m.position}.`, c.id);
@@ -358,19 +389,24 @@ class Products {
     return { id: c.id, name: c.name, contribution: c.contribution, frequency: c.frequency, size: c.size, pot: c.contribution * c.size, status: c.status, cycle: c.cycle,
       join_code: c.status === 'forming' ? c.join_code : null, next_due_at: c.next_due_at ? new Date(c.next_due_at).toISOString() : null, is_owner: c.owner_id === viewerId,
       you_contributed_this_round: paid.has(viewerId), collected_this_round: paid.size,
+      your_auto_debit: !!mem.find(m => m.user_id === viewerId)?.auto_debit_at,
       members: mem.map(m => ({ name: m.name || '@' + m.handle, handle: m.handle, position: m.position, you: m.user_id === viewerId, paid_this_round: paid.has(m.user_id), received: payouts.some(p => p.user_id === m.user_id) })) };
   }
   contribute(user, cid, pin, auto = false) {
     const c = this.db.one("SELECT * FROM ajo_circles WHERE id = ? AND status = 'active'", cid);
     if (!c) throw new MoneyError('not_found', 'No active circle', 404);
     if (!this.db.one('SELECT 1 FROM ajo_members WHERE circle_id = ? AND user_id = ?', cid, user.id)) throw new MoneyError('not_member', 'You are not in this circle', 403);
+    const mem = this.db.one('SELECT * FROM ajo_members WHERE circle_id = ? AND user_id = ?', cid, user.id);
     if (!auto) this.core.checkPin(user, pin);
+    // complaints.md #5: an automatic Ajo debit needs the member's own recorded yes, given with their PIN.
+    else if (!mem.auto_debit_at) throw new MoneyError('no_consent', 'Auto-debit is off for this circle', 403);
     if (this.db.one('SELECT 1 FROM ajo_contributions WHERE circle_id = ? AND cycle = ? AND user_id = ?', cid, c.cycle, user.id)) throw new MoneyError('already_paid', 'You have paid this round', 409);
     this.db.tx(() => {
-      const t = this.ledger.post({ type: 'AJO_CONTRIB', userId: user.id, ref: cid, idempotencyKey: `ajo:${cid}:${c.cycle}:${user.id}`, meta: { circle: c.name }, entries: [
+      const t = this.ledger.post({ type: 'AJO_CONTRIB', userId: user.id, ref: cid, idempotencyKey: `ajo:${cid}:${c.cycle}:${user.id}`, meta: { circle: c.name, auto }, consent: auto ? { kind: 'mandate', ref: 'ajo:' + cid, since: mem.auto_debit_at } : { kind: 'pin' }, entries: [
         { account: this.ledger.wallet(user.id, 'NGN'), dir: 'D', amount: c.contribution, currency: 'NGN' },
         { account: 'ajo:' + cid, dir: 'C', amount: c.contribution, currency: 'NGN' }] });
       this.db.run('INSERT INTO ajo_contributions (circle_id, cycle, user_id, amount, txn_id, created_at) VALUES (?,?,?,?,?,?)', cid, c.cycle, user.id, c.contribution, t.id, now());
+      if (auto) this.core.notify(user.id, 'debit', `${format(c.contribution, 'NGN')} paid to ${c.name}`, `Taken automatically, as you turned on for this circle on ${lagosDate(mem.auto_debit_at)}. Turn it off in the circle, or tap Question this in your history.`, t.id);
       this.maybePayout(c);
     });
     return this.circleView(cid, user.id);
@@ -421,7 +457,7 @@ class Products {
     const bid = id('bill');
     if (idemKey) { const prev = this.db.one('SELECT b.* FROM bill_payments b JOIN transactions t ON t.id = b.txn_id WHERE t.idempotency_key = ?', `bill:${user.id}:${idemKey}`); if (prev) return this.billView(prev); }
     this.db.tx(() => {
-      const t = this.ledger.post({ type: 'BILL', userId: user.id, ref: bid, idempotencyKey: idemKey ? `bill:${user.id}:${idemKey}` : null, status: 'PENDING', meta: { description: item.name }, entries: [
+      const t = this.ledger.post({ type: 'BILL', userId: user.id, ref: bid, idempotencyKey: idemKey ? `bill:${user.id}:${idemKey}` : null, status: 'PENDING', meta: { description: item.name }, consent: { kind: 'pin' }, entries: [
         { account: this.ledger.wallet(user.id, 'NGN'), dir: 'D', amount: amt + item.fee, currency: 'NGN' },
         { account: this.ledger.sys('in_flight', 'NGN'), dir: 'C', amount: amt, currency: 'NGN' },
         ...(item.fee ? [{ account: this.ledger.sys('fees', 'NGN'), dir: 'C', amount: item.fee, currency: 'NGN' }] : [])] });
@@ -520,7 +556,8 @@ class Products {
       for (const m of this.members(c.id)) {
         if (this.db.one('SELECT 1 FROM ajo_contributions WHERE circle_id = ? AND cycle = ? AND user_id = ?', c.id, c.cycle, m.user_id)) continue;
         try { this.contribute(this.user(m.user_id), c.id, null, true); }
-        catch (e) { if (e.code === 'insufficient_funds' && this.collections && await this.collections.collect(m.user_id, c.contribution - Math.max(0, this.ledger.balance(`wallet:${m.user_id}:NGN`)), 'ajo', `${c.id}:${c.cycle}`)) continue;
+        catch (e) { if (e.code === 'no_consent') { this.core.notify(m.user_id, 'ajo', `${c.name}: your ${format(c.contribution, 'NGN')} is due`, 'Auto-debit is off, so nothing was taken. Open the circle and tap Pay.', c.id); continue; }
+          if (e.code === 'insufficient_funds' && this.collections && await this.collections.collect(m.user_id, c.contribution - Math.max(0, this.ledger.balance(`wallet:${m.user_id}:NGN`)), 'ajo', `${c.id}:${c.cycle}`)) continue;
           if (e.code === 'insufficient_funds') this.core.notify(m.user_id, 'ajo', `${c.name}: contribution due`, `Add ${format(c.contribution, 'NGN')} so the round can pay out.`, c.id); }
       }
       const fresh = this.db.one('SELECT * FROM ajo_circles WHERE id = ?', c.id);
@@ -557,4 +594,5 @@ class Products {
 }
 const BILL_RESOLVE_MS = 24 * 3600_000;
 const lagosTime = ms => new Date(ms).toLocaleString('en-GB', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) + ' WAT';
+const lagosDate = ms => ms ? new Date(ms).toLocaleDateString('en-GB', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short', year: 'numeric' }) : 'the day you joined';
 module.exports = { Products, AGENT_LEVELS, LOAN_PRODUCTS, trueApr, haversineKm, sha256 };

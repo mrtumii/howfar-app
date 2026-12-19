@@ -207,6 +207,7 @@ function buildRoutes(ctx) {
     route('GET', '/v1/transfers', 'user', (req) => ({ data: db.all('SELECT * FROM transfers WHERE user_id = ? ORDER BY created_at DESC LIMIT 50', req.user.id).map(t => pay.presentTransfer(t)) })),
     route('GET', '/v1/transfers/{id}', 'user', (req, p) => pay.transfer(req.user, p.id)),
     route('GET', '/v1/beneficiaries', 'user', (req) => ({ data: pay.beneficiaries(req.user) })),
+    route('GET', '/v1/me/consents', 'user', (req) => ({ data: ctx.products.consents(req.user) })),
     route('GET', '/v1/activity', 'user', (req) => ({ data: pay.activity(req.user, { limit: Number(req.query.limit) || 30, currency: req.query.currency }) })),
     route('GET', '/v1/notifications', 'user', (req) => ({ data: db.all('SELECT id, kind, title, body, ref, read_at, created_at FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 30', req.user.id), unread: db.one('SELECT COUNT(*) c FROM notifications WHERE user_id = ? AND read_at IS NULL', req.user.id).c })),
     route('POST', '/v1/notifications/read', 'user', (req) => { db.run('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL', Date.now(), req.user.id); return { ok: true }; }),
@@ -248,8 +249,9 @@ function buildRoutes(ctx) {
     route('POST', '/v1/credit/loans/{id}/repay', 'user', (req, p) => ctx.products.repayLoan(req.user, p.id, req.body, pin(req))),
     // ajo
     route('GET', '/v1/ajo', 'user', (req) => ({ data: ctx.products.circles(req.user) })),
-    route('POST', '/v1/ajo', 'user', (req) => ctx.products.createCircle(req.user, req.body)),
-    route('POST', '/v1/ajo/join', 'user', (req) => ctx.products.joinCircle(req.user, req.body)),
+    route('POST', '/v1/ajo', 'user', (req) => ctx.products.createCircle(req.user, req.body, pin(req))),
+    route('POST', '/v1/ajo/join', 'user', (req) => ctx.products.joinCircle(req.user, req.body, pin(req))),
+    route('POST', '/v1/ajo/{id}/auto-debit', 'user', (req, p) => ctx.products.setAjoAutoDebit(req.user, p.id, req.body || {}, pin(req))),
     route('POST', '/v1/ajo/{id}/contribute', 'user', (req, p) => ctx.products.contribute(req.user, p.id, pin(req))),
     // support (complaints.md #1)
     route('GET', '/v1/support/topics', 'user', () => ({ data: ctx.support.topics() })),

@@ -162,7 +162,7 @@ class Payments {
       this.core.assertCurrencyAllowed(user, q.buy_ccy);
       this.ledger.wallet(user.id, q.buy_ccy);
       const t = this.ledger.post({
-        type: 'FX_CONVERT', userId: user.id, ref: q.id, idempotencyKey: 'fx:' + q.id, meta: { rate: q.rate, mid: q.mid },
+        type: 'FX_CONVERT', userId: user.id, ref: q.id, idempotencyKey: 'fx:' + q.id, meta: { rate: q.rate, mid: q.mid }, consent: { kind: 'pin' },
         entries: [
           { account: this.ledger.wallet(user.id, q.sell_ccy), dir: 'D', amount: q.sell_amount, currency: q.sell_ccy },
           { account: this.ledger.sys('fx', q.sell_ccy), dir: 'C', amount: q.sell_amount, currency: q.sell_ccy },
@@ -196,7 +196,7 @@ class Payments {
     this.core.assertCanReceive(rcpt.id, amount, ccy);
     return this.db.tx(() => {
       const t = this.ledger.post({
-        type: 'P2P', userId: user.id, idempotencyKey: idemKey ? `p2p:${user.id}:${idemKey}` : null, meta: { to: rcpt.id, note },
+        type: 'P2P', userId: user.id, idempotencyKey: idemKey ? `p2p:${user.id}:${idemKey}` : null, meta: { to: rcpt.id, note }, consent: { kind: 'pin' },
         entries: [
           { account: this.ledger.wallet(user.id, ccy), dir: 'D', amount, currency: ccy },
           { account: this.ledger.wallet(rcpt.id, ccy), dir: 'C', amount, currency: ccy }
@@ -304,7 +304,7 @@ class Payments {
         { account: this.ledger.sys('fx', dst), dir: 'D', amount: receive, currency: dst },
         { account: this.ledger.sys('in_flight', dst), dir: 'C', amount: receive, currency: dst }
       );
-      const t = this.ledger.post({ type: 'PAYOUT', userId: user.id, idempotencyKey: idemKey ? `payout:${user.id}:${idemKey}` : null, status: 'PENDING', entries, meta: { rail, country } });
+      const t = this.ledger.post({ type: 'PAYOUT', userId: user.id, idempotencyKey: idemKey ? `payout:${user.id}:${idemKey}` : null, status: 'PENDING', entries, meta: { rail, country }, consent: { kind: 'pin' } });
       const trId = id('tr');
       const review = risk.decision === 'review';
       const timeline = [{ status: 'initiated', at: now(), note: `Debited ${format(send + fee, src)}` }];
@@ -478,7 +478,7 @@ class Payments {
 
   // ---------- Activity feed (from the ledger itself, so it can never disagree with balances) ----------
   activity(user, { limit = 30, currency } = {}) {
-    const rows = this.db.all(`SELECT t.id, t.type, t.status, t.ref, t.meta, t.created_at, e.direction, e.amount, e.currency
+    const rows = this.db.all(`SELECT t.id, t.type, t.status, t.ref, t.meta, t.consent, t.created_at, e.direction, e.amount, e.currency
       FROM entries e JOIN accounts a ON a.id = e.account_id JOIN transactions t ON t.id = e.txn_id
       WHERE a.owner_id = ? AND a.id LIKE 'wallet:%' ${currency ? 'AND e.currency = ?' : ''} ORDER BY e.id DESC LIMIT ?`, ...[user.id, ...(currency ? [currency] : []), Math.min(100, limit)]);
     return rows.map(r => {
@@ -490,8 +490,39 @@ class Payments {
       if (meta.description && (r.type === 'CARD_SPEND' || r.type === 'BILL')) title = meta.description;
       if (meta.circle) title = (r.type === 'AJO_PAYOUT' ? 'Ajo payout · ' : 'Ajo · ') + meta.circle;
       if (meta.agent) title = (r.direction === 'C' && r.type === 'AGENT_CASH_IN' ? 'Cash deposit · ' : r.type === 'AGENT_CASH_IN' ? 'Agent cash-in · ' : 'Agent cash-out · ') + meta.agent;
-      return { transaction_id: r.id, type: r.type, title, status: tr?.status || r.status.toLowerCase(), direction: r.direction === 'C' ? 'in' : 'out', amount: r.amount, currency: r.currency, transfer_id: tr?.id || null, rail: tr?.rail || meta.rail || null, created_at: new Date(r.created_at).toISOString() };
+      return { transaction_id: r.id, type: r.type, title, status: tr?.status || r.status.toLowerCase(), direction: r.direction === 'C' ? 'in' : 'out', amount: r.amount, currency: r.currency, transfer_id: tr?.id || null, rail: tr?.rail || meta.rail || null, created_at: new Date(r.created_at).toISOString(),
+        ...this.explain(r, meta) };
     });
+  }
+  // complaints.md #5: every naira out has a plain reason, the fee that was shown before confirming, and how the customer agreed.
+  explain(r, meta) {
+    const fee = r.direction === 'D' ? this.db.one("SELECT COALESCE(SUM(amount), 0) f FROM entries WHERE txn_id = ? AND direction = 'C' AND account_id LIKE 'fees:%'", r.id).f : 0;
+    const consent = r.consent ? JSON.parse(r.consent) : null;
+    const day = ms => new Date(ms).toLocaleDateString('en-GB', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short', year: 'numeric' });
+    const REASON = { P2P: 'Money you sent to another Howfar user.', PAYOUT: 'Money you sent to a bank account.', FX_CONVERT: 'Currency you exchanged at the rate you were shown.',
+      CHECKOUT: 'A payment you made to a business.', AUTH_HOLD: 'Money set aside for a business payment you approved. Any part they do not take comes back.',
+      CARD_SPEND: 'A payment with your Howfar card.', VAULT_IN: 'Money you moved into your vault. It is still yours.', BILL: 'A bill or airtime you paid.',
+      AGENT_CASH_OUT_HOLD: 'Cash you asked to withdraw at an agent. It comes back if the code is not used.', AGENT_CASH_IN: 'Your agent float paid a customer’s cash deposit.',
+      LOAN_REPAY: 'A repayment on your loan.', AJO_CONTRIB: 'Your contribution to an Ajo circle.' };
+    let agreed = null;
+    if (r.direction === 'D') {
+      if (!consent) agreed = 'Recorded before we started showing how each payment was agreed. Tap Question this if you do not recognise it.';
+      else if (consent.kind === 'pin') agreed = 'You approved this with your PIN.';
+      else if (consent.kind === 'card') agreed = `You paid with your Howfar card${meta.card ? ' ending ' + meta.card : ''}.`;
+      else if (consent.kind === 'user') agreed = 'You moved this yourself in the app.';
+      else if (consent.kind === 'hold') agreed = 'Taken from an amount you already approved with your PIN.';
+      else if (consent.kind === 'mandate') agreed = String(consent.ref).startsWith('loan:') ? `Automatic loan repayment. You agreed to it when you took the loan${consent.since ? ' on ' + day(consent.since) : ''}.`
+        : `Automatic Ajo contribution. You turned auto-debit on${consent.since ? ' on ' + day(consent.since) : ''}. You can turn it off in the circle.`;
+    }
+    return { reason: r.direction === 'D' ? (REASON[r.type] || 'Money out of your wallet.') : null, fee, fee_note: fee ? 'This fee was shown to you before you confirmed.' : null, how_agreed: agreed, automatic: consent?.kind === 'mandate' };
+  }
+  // One activity line by transaction id, for "Question this" and the staff screen.
+  activityItem(userId, txnId) {
+    const r = this.db.one(`SELECT t.id, t.type, t.status, t.ref, t.meta, t.consent, t.created_at, e.direction, e.amount, e.currency FROM entries e JOIN accounts a ON a.id = e.account_id JOIN transactions t ON t.id = e.txn_id
+      WHERE a.owner_id = ? AND a.id LIKE 'wallet:%' AND t.id = ? ORDER BY e.direction LIMIT 1`, userId, txnId);
+    if (!r) return null;
+    const meta = r.meta ? JSON.parse(r.meta) : {};
+    return { transaction_id: r.id, type: r.type, status: r.status.toLowerCase(), direction: r.direction === 'C' ? 'in' : 'out', amount: r.amount, currency: r.currency, created_at: new Date(r.created_at).toISOString(), ...this.explain(r, meta) };
   }
 
   // ---------- Vaults (savings) ----------
@@ -513,7 +544,7 @@ class Payments {
     assertAmount(amount);
     if (direction === 'out') this.core.checkPin(user, pin);
     const w = this.ledger.wallet(user.id, v.currency), va = 'vault:' + v.id;
-    this.ledger.post({ type: direction === 'out' ? 'VAULT_OUT' : 'VAULT_IN', userId: user.id, ref: v.id, entries: [
+    this.ledger.post({ type: direction === 'out' ? 'VAULT_OUT' : 'VAULT_IN', userId: user.id, ref: v.id, consent: { kind: 'user' }, entries: [
       { account: direction === 'out' ? va : w, dir: 'D', amount, currency: v.currency },
       { account: direction === 'out' ? w : va, dir: 'C', amount, currency: v.currency }
     ] });
@@ -555,7 +586,7 @@ class Payments {
     } else entries.push({ account: this.ledger.sys('settlement:CARD_NETWORK', ccy), dir: 'C', amount, currency: ccy });
     entries.push({ account: this.ledger.wallet(user.id, c.currency), dir: 'D', amount: debit, currency: c.currency });
     this.core.assertCanSpend(user, debit, c.currency);
-    const t = this.ledger.post({ type: 'CARD_SPEND', userId: user.id, ref: c.id, entries, meta: { description: merchant, card: c.last4 } });
+    const t = this.ledger.post({ type: 'CARD_SPEND', userId: user.id, ref: c.id, entries, meta: { description: merchant, card: c.last4 }, consent: { kind: 'card', ref: c.id } });
     this.core.notify(user.id, 'card', 'Card payment', `${format(amount, ccy)} at ${merchant}`, t.id);
     return { transaction_id: t.id, debited: debit, debit_currency: c.currency, amount, currency: ccy, merchant };
   }

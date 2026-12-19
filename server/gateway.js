@@ -139,13 +139,13 @@ class Gateway {
       this.core.assertCanSpend(payer, payAmt, pc, { international: pc !== pi.currency });
       return this.db.tx(() => {
         if (manual) {
-          this.ledger.post({ type: 'AUTH_HOLD', userId: payer.id, ref: pi.id, idempotencyKey: 'hold:' + pi.id, meta: { merchant_name: m.name }, entries: [
+          this.ledger.post({ type: 'AUTH_HOLD', userId: payer.id, ref: pi.id, idempotencyKey: 'hold:' + pi.id, meta: { merchant_name: m.name }, consent: { kind: 'pin' }, entries: [
             { account: this.ledger.wallet(payer.id, pc), dir: 'D', amount: payAmt, currency: pc },
             { account: this.ledger.sys('auth_hold', pc), dir: 'C', amount: payAmt, currency: pc }] });
           this.db.run("UPDATE payment_intents SET status = 'requires_capture', payer_user_id = ?, payment_method = 'wallet', payer_currency = ?, payer_amount = ?, fee = ?, updated_at = ? WHERE id = ?", payer.id, pc, payAmt, fee, now(), pi.id);
           const out = this.presentIntent(this.getIntent(pi.id)); this.emit(m, 'payment_intent.amount_capturable_updated', out); return out;
         }
-        const t = this.postCapture(m, pi, { source: this.ledger.wallet(payer.id, pc), payerCcy: pc, payerAmt: payAmt, captureAmt: pi.amount, fee, payerId: payer.id, type: 'CHECKOUT' });
+        const t = this.postCapture(m, pi, { source: this.ledger.wallet(payer.id, pc), payerCcy: pc, payerAmt: payAmt, captureAmt: pi.amount, fee, payerId: payer.id, type: 'CHECKOUT', consent: { kind: 'pin' } });
         this.db.run("UPDATE payment_intents SET status = 'succeeded', payer_user_id = ?, payment_method = 'wallet', payer_currency = ?, payer_amount = ?, fee = ?, amount_captured = amount, txn_id = ?, updated_at = ? WHERE id = ?", payer.id, pc, payAmt, fee, t.id, now(), pi.id);
         this.core.notify(m.user_id, 'sale', 'New payment', `${format(pi.amount, pi.currency)} from ${payer.name || '@' + payer.handle}`, pi.id);
         const out = this.presentIntent(this.getIntent(pi.id)); this.emit(m, 'payment_intent.succeeded', out); return out;
@@ -202,14 +202,14 @@ class Gateway {
   }
 
   // Ledger posting for a capture: payer source (wallet, hold or card nostro) → merchant pending (+ fee), with FX if needed.
-  postCapture(m, pi, { source, payerCcy, payerAmt, captureAmt, fee, payerId = null, type }) {
+  postCapture(m, pi, { source, payerCcy, payerAmt, captureAmt, fee, payerId = null, type, consent = null }) {
     const entries = [{ account: source, dir: 'D', amount: payerAmt, currency: payerCcy }];
     if (payerCcy !== pi.currency) entries.push(
       { account: this.ledger.sys('fx', payerCcy), dir: 'C', amount: payerAmt, currency: payerCcy },
       { account: this.ledger.sys('fx', pi.currency), dir: 'D', amount: captureAmt, currency: pi.currency });
     entries.push({ account: this.merchantAcct(m, pi.currency, 'pending'), dir: 'C', amount: captureAmt - fee, currency: pi.currency });
     if (fee) entries.push({ account: this.ledger.sys('fees', pi.currency), dir: 'C', amount: fee, currency: pi.currency });
-    return this.ledger.post({ type, userId: payerId, ref: pi.id, idempotencyKey: 'capture:' + pi.id, meta: { merchant_name: m.name }, entries });
+    return this.ledger.post({ type, userId: payerId, ref: pi.id, idempotencyKey: 'capture:' + pi.id, meta: { merchant_name: m.name }, entries, consent });
   }
 
   capture(m, piId, { amount_to_capture } = {}) {
