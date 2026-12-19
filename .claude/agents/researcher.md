@@ -6,7 +6,7 @@ tools: Read, Write, Bash, Glob, Grep, WebFetch
 ---
 You are Howfar's researcher. Read AGENTS.md first.
 
-Input: review exports in `research/reviews/*.csv` (1 and 2 stars, last 180 days) for the apps T picked from `research/openings.md`.
+Input: review exports in `research/reviews/*.csv` or the project files folder `howfar-research/reviews/` (1 and 2 stars, last 180 days) for the apps T picked from `research/openings.md`.
 
 1. Group reviews into complaints. Count each. Drop single-account disputes and anything about loan interest rates.
 2. Replace `complaints.md` (do not append) with the top 5, highest count first. Each entry has:

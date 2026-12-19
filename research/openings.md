@@ -4,9 +4,8 @@ Scout run 2026-12-19 (scout agent, first run). Sources: public Google Play (NG) 
 [Nairametrics, July 2026 bank app ranking](https://nairametrics.com/2026/07/21/top-10-bank-apps-in-nigeria-by-downloads-in-july-2026/)
 and the [App Store NG finance chart](https://apps.apple.com/ng/iphone/charts/6015).
 
-**Data limit:** this run could read only the 3 to 4 reviews each listing page shows, not bulk review exports
-(the review sites are not reachable from the agent environment yet). Counts per complaint are therefore not known.
-Treat the patterns below as leads for the researcher, not as measured results.
+Bulk Google Play reviews for 5 apps were pulled after the app stores were allowed; see "Measured" below.
+The table's complaint excerpts come from listing pages and are examples, not counts.
 
 ## Finding 1: the "rating under 3.5" rule finds almost nothing on Google Play
 
@@ -32,6 +31,24 @@ The App Store (NG) is harsher: FirstMobile is 2.9 there against 4.5 on Play. So 
 
 Left out: loan-only apps (OKash, LendSafe and others in the App Store chart), crypto wallets, MoMo PSB (page not readable this run).
 
+## Measured: Google Play NG reviews, last 180 days (pulled 2026-12-19)
+
+1 and 2 star reviews are saved as CSV in the project files folder `howfar-research/reviews/` (kept out of git because they contain users' free text).
+Theme counts use keyword matching on low-star reviews, so they undercount (many reviews just say "bad app").
+OPay and PalmPay hit the 9,000-review pull cap, so their window is shorter (OPay: since Oct 30; PalmPay: since Aug 7).
+
+| App | Reviews pulled | 1-2 star | Share 1-2 star | Avg stars, last 90 days | Top tagged themes in 1-2 star reviews |
+| --- | --- | --- | --- | --- | --- |
+| Kuda | 7,179 | 1,062 | 15% | **4.12** | support 18%, locked 10%, device/login 10%, KYC/upgrade 8% |
+| PalmPay | 9,000 | 1,251 | 14% | 4.28 | loans 18%, transfers failed/reversed 9%, support 9% |
+| GTWorld | 2,837 | 378 | 13% | 4.23 | device/login 15%, slow/crash 6% |
+| Moniepoint | 9,000 | 893 | 10% | 4.40 | charges/fees 9%, device/login 6% |
+| OPay | 9,000 | 572 | 6% | 4.63 | loans 7%, support 6%, device/login 6% |
+
+What this changes: **Kuda** is the clearest opening (lowest recent rating, highest share of angry reviews, and the
+lock/device/KYC/support cluster). **GTWorld** confirms device change as a pain. **PalmPay**'s anger is mostly loans
+(out of scope) plus failed transfers. **OPay** users are the least unhappy right now, so it drops from the picks.
+
 ## Patterns across apps (leads for complaints.md)
 
 1. **Account locked or restricted, no clear reason** (Kuda, PalmPay, GTWorld, ALAT). Often after a device change.
@@ -45,13 +62,11 @@ rules. Builder and tester should make sure a device change is explained, has a s
 
 ## Recommended picks for the researcher (T decides)
 
-1. **Kuda**: recent, repeated account-lock complaints; digital-native users like Howfar's target.
-2. **OPay**: largest base; recent transaction and upgrade complaints.
-3. **PalmPay**: reversals and suspensions.
-4. **FirstMobile**: the only large app under 3.5 (on iOS); speed and OTP complaints.
-5. **GTWorld or ALAT**: device-change lockouts.
+1. **Kuda**: lowest recent rating (4.12) and 15% angry; locks, device changes, KYC waits, unreachable support.
+2. **GTWorld**: device change and login is the top theme.
+3. **PalmPay**: failed and reversed transfers, support (ignore its loan complaints).
+4. **FirstMobile**: the only large app under 3.5 (2.9 on iOS); speed and OTP complaints. Not pulled yet.
 
 ## Next step
 
-The researcher needs the 1 and 2 star reviews from the last 180 days for the picked apps, as CSV in `research/reviews/`.
-That needs play.google.com and itunes.apple.com reachable from the agent environment, or an export T runs on their own computer.
+The researcher reads the CSVs in project files `howfar-research/reviews/` for the apps T picks and writes `complaints.md`.
