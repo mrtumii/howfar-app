@@ -12,7 +12,7 @@ const TOPICS = {
   charge: { label: "A charge I don't understand", money: true },
   other: { label: 'Something else', money: false }
 };
-const REF_KINDS = { transfer: 'transfers', bill: 'bill_payments', charge: 'charges' };
+const REF_KINDS = { transfer: 'transfers', bill: 'bill_payments', charge: 'charges', txn: 'transactions' };
 const MAX_OPEN = 5, MAX_BODY = 2000;
 const lagosTime = ms => new Date(ms).toLocaleString('en-GB', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }) + ' WAT';
 
@@ -98,6 +98,7 @@ class Support {
     let transaction = null;
     if (c.ref_kind === 'transfer') { const t = this.db.one('SELECT * FROM transfers WHERE id = ?', c.ref_id); if (t) transaction = { type: 'transfer', ...this.ctx.payments.presentTransfer(t) }; }
     else if (c.ref_kind === 'bill') { const b = this.db.one('SELECT * FROM bill_payments WHERE id = ?', c.ref_id); if (b) transaction = { type: 'bill', ...this.ctx.products.billView(b), provider_ref: b.provider_ref }; }
+    else if (c.ref_kind === 'txn') { const it = this.ctx.payments.activityItem(c.user_id, c.ref_id); if (it) transaction = { ...it, type: 'txn', kind: it.type, total_debit: it.amount }; }
     else if (c.ref_kind === 'charge') { const ch = this.db.one('SELECT * FROM charges WHERE id = ?', c.ref_id); if (ch) transaction = { type: 'charge', ...this.ctx.payments.presentCharge(ch) }; }
     const phone = String(u.phone || '');
     return { ...this.view(c), user: { id: u.id, name: u.name, phone: phone ? phone.slice(0, 4) + '****' + phone.slice(-3) : null, tier: u.tier }, transaction };

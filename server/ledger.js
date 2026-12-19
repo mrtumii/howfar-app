@@ -6,6 +6,10 @@ const { MoneyError, assertCurrency } = require('./money');
 
 const NORMAL_DEBIT = new Set(['ASSET', 'EXPENSE']);
 
+// How a customer agreed to a wallet debit. pin: they entered their PIN for this payment. mandate: a standing consent
+// they set up (auto-pay, loan auto-repay, Ajo) with its record id. card: they used their Howfar card at a merchant.
+// hold: settling an amount they already approved with their PIN. user: an in-app move between their own pockets.
+const CONSENT_KINDS = new Set(['pin', 'mandate', 'card', 'hold', 'user']);
 class Ledger {
   constructor(db) { this.db = db; }
 
@@ -46,11 +50,16 @@ class Ledger {
    * Enforces: positive integer amounts, debits == credits per currency, no overdraft on non-negative accounts,
    * currency of entry == currency of account, and idempotency (replay returns the original transaction).
    */
-  post({ type, entries, idempotencyKey = null, userId = null, ref = null, meta = null, status = 'SETTLED' }) {
+  post({ type, entries, idempotencyKey = null, userId = null, ref = null, meta = null, status = 'SETTLED', consent = null }) {
     return this.db.tx(() => {
       if (idempotencyKey) {
         const prev = this.db.one('SELECT * FROM transactions WHERE idempotency_key = ?', idempotencyKey);
         if (prev) return { ...prev, replayed: true };
+      }
+      // complaints.md #5 "money deducted that I didn't approve". No money leaves a customer wallet without a recorded
+      // reason the customer can see: their PIN now, a standing consent they gave, their card, or a hold they approved.
+      if (entries?.some(e => e.dir === 'D' && String(e.account).startsWith('wallet:'))) {
+        if (!consent || !CONSENT_KINDS.has(consent.kind)) throw new MoneyError('no_consent', `Refused: ${type} debits a customer wallet without a consent record`, 500);
       }
       if (!Array.isArray(entries) || entries.length < 2) throw new MoneyError('unbalanced', 'A transaction needs at least two entries', 500);
       const sums = {};
@@ -63,8 +72,8 @@ class Ledger {
 
       const txnId = id('txn');
       const t = now();
-      this.db.run('INSERT INTO transactions (id, type, status, idempotency_key, user_id, ref, meta, created_at) VALUES (?,?,?,?,?,?,?,?)',
-        txnId, type, status, idempotencyKey, userId, ref, meta ? JSON.stringify(meta) : null, t);
+      this.db.run('INSERT INTO transactions (id, type, status, idempotency_key, user_id, ref, meta, created_at, consent) VALUES (?,?,?,?,?,?,?,?,?)',
+        txnId, type, status, idempotencyKey, userId, ref, meta ? JSON.stringify(meta) : null, t, consent ? JSON.stringify(consent) : null);
       // Lock order by account id to keep behaviour deterministic.
       const sorted = [...entries].sort((a, b) => a.account.localeCompare(b.account));
       for (const e of sorted) {

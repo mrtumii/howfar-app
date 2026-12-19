@@ -143,7 +143,13 @@
       h('div.faint.small', `${money(c.contribution, 'NGN')} ${c.frequency} · ${c.size} members · pot ${money(c.pot, 'NGN')}`),
       c.status === 'forming' ? h('div.banner', { style: { marginTop: '10px' } }, icon('link', 18), h('div.grow', h('div', `Invite code: `, h('strong', { style: { letterSpacing: '.1em' } }, c.join_code)), h('div.faint.small', `${c.members.length} of ${c.size} joined. The circle starts when it is full.`)), h('button.btn.small.ghost', { onclick: () => navigator.clipboard?.writeText(c.join_code).then(() => toast('Code copied')) }, 'Copy')) : null,
       c.status === 'active' ? [h('div.kv', h('span', `Round ${c.cycle} of ${c.size}`), h('span', `${c.collected_this_round}/${c.size} paid`)), h('div.bar', h('i', { style: { width: (c.collected_this_round / c.size * 100) + '%' } })),
-        h('div.faint.small', { style: { marginTop: '6px' } }, `Due ${new Date(c.next_due_at).toLocaleDateString()} · taken from your wallet, or your auto-pay method if you switched it on`)] : null,
+        h('div.faint.small', { style: { marginTop: '6px' } }, `Due ${new Date(c.next_due_at).toLocaleDateString()} · ${c.your_auto_debit ? 'taken from your wallet automatically, as you chose' : 'auto-debit is off: we remind you and you tap Pay'}`)] : null,
+      c.status !== 'completed' ? h('label.row.small', { style: { gap: '8px', margin: '10px 0 0' } }, h('input', { type: 'checkbox', checked: !!c.your_auto_debit, onchange: async (e) => {
+        const on = e.target.checked; let pin;
+        if (on) { pin = await askPin('Turn on auto-debit', `${money(c.contribution, 'NGN')} ${c.frequency} for ${c.name}`); if (!pin) { e.target.checked = false; return; } }
+        try { await api('POST', `/v1/ajo/${c.id}/auto-debit`, { on, pin }); toast(on ? 'Auto-debit on. We tell you each time.' : 'Auto-debit off. Nothing is taken without your PIN.'); }
+        catch (x) { toast(x.message, true); e.target.checked = !on; }
+      } }), 'Take my contribution automatically when it is due') : null,
       h('div.list', { style: { marginTop: '10px' } }, c.members.map(m => h('div.item', h('div.avatar', String(m.position)), h('div.grow', h('strong', m.you ? 'You' : m.name), h('div.faint.small', m.received ? 'Collected the pot' : `Collects in round ${m.position}`)), c.status === 'active' ? (m.paid_this_round ? h('span.badge.good', 'paid') : h('span.badge.warn', 'due')) : null))),
       c.status === 'active' && !c.you_contributed_this_round ? h('button.btn', { onclick: (e) => withBusy(e.currentTarget, async () => { const pin = await askPin('Contribute', `${money(c.contribution, 'NGN')} to ${c.name}`); if (!pin) return; await api('POST', `/v1/ajo/${c.id}/contribute`, { pin }); await loadAll(); toast('Contribution made'); render(); }) }, 'Pay this round') : null))
       : [h('div.card.empty', 'Ajo, esusu, susu: save with people you trust. Everyone contributes each round and one member collects the whole pot, in turn. Howfar keeps the pot safe and the records honest.')])))
@@ -151,10 +157,14 @@
     const name = h('input.input', { placeholder: 'e.g. Balogun market women' }), amt = h('input.input', { inputmode: 'decimal', placeholder: 'Each contribution (₦)' }), size = h('input.input', { inputmode: 'numeric', placeholder: 'Members (2 to 30)' });
     const freq = h('select.input', ['daily', 'weekly', 'monthly'].map(f => h('option', { value: f, selected: f === 'weekly' }, f)));
     const code = h('input.input', { placeholder: 'Invite code', style: { textTransform: 'uppercase' } });
+    const autoJoin = h('input', { type: 'checkbox' }), autoNew = h('input', { type: 'checkbox' });
+    const autoLabel = (box) => h('label.row.small', { style: { gap: '8px', margin: '10px 0' } }, box, 'Take my contribution automatically when it is due (asks for your PIN, turn off any time)');
+    const withConsent = async (box, title) => { if (!box.checked) return {}; const pin = await askPin('Turn on auto-debit', title); if (!pin) throw new Error('Auto-debit not turned on'); return { auto_debit: true, pin }; };
     return h('div.screen', topbar('Ajo circles'), box,
-      h('h3', 'Join with a code'), h('div.card', h('div.row', h('div.grow', code), h('button.btn.small', { onclick: (e) => withBusy(e.currentTarget, async () => { await api('POST', '/v1/ajo/join', { code: code.value }); toast('Joined'); render(); }) }, 'Join'))),
+      h('h3', 'Join with a code'), h('div.card', h('div.row', h('div.grow', code), h('button.btn.small', { onclick: (e) => withBusy(e.currentTarget, async () => { const c2 = await withConsent(autoJoin, 'For this circle'); await api('POST', '/v1/ajo/join', { code: code.value, ...c2 }); toast('Joined'); render(); }) }, 'Join')), autoLabel(autoJoin)),
       h('h3', 'Start a circle'), h('div.card', h('label.field', h('span', 'Name'), name), h('label.field', h('span', 'Contribution'), amt), h('div.row', h('label.field.grow', h('span', 'How often'), freq), h('label.field.grow', h('span', 'Members'), size)),
-        h('button.btn', { onclick: (e) => withBusy(e.currentTarget, async () => { await api('POST', '/v1/ajo', { name: name.value, contribution: toMinor(amt.value, 'NGN'), frequency: freq.value, size: Number(size.value) }); toast('Circle created. Share the code.'); render(); }) }, 'Create circle')));
+        autoLabel(autoNew),
+        h('button.btn', { onclick: (e) => withBusy(e.currentTarget, async () => { const c2 = await withConsent(autoNew, name.value || 'Your new circle'); await api('POST', '/v1/ajo', { ...c2, name: name.value, contribution: toMinor(amt.value, 'NGN'), frequency: freq.value, size: Number(size.value) }); toast('Circle created. Share the code.'); render(); }) }, 'Create circle')));
   }
 
   // ---------------- Agents ----------------

@@ -56,7 +56,7 @@ test('saved card: a ticked hosted card payment saves the token; auto-collect pay
   const loan = await ctx.products.applyLoan(user(), { amount: 10_000_00, term_days: 90, accept_terms: true }, '1357');
   // spend the wallet down, then make the first instalment due
   const spend = bal(user());
-  ctx.ledger.post({ type: 'TEST_SPEND', userId: u.id, entries: [{ account: ctx.ledger.wallet(u.id, 'NGN'), dir: 'D', amount: spend, currency: 'NGN' }, { account: ctx.ledger.sys('fees', 'NGN'), dir: 'C', amount: spend, currency: 'NGN' }] });
+  ctx.ledger.post({ type: 'TEST_SPEND', userId: u.id, consent: { kind: 'user' }, entries: [{ account: ctx.ledger.wallet(u.id, 'NGN'), dir: 'D', amount: spend, currency: 'NGN' }, { account: ctx.ledger.sys('fees', 'NGN'), dir: 'C', amount: spend, currency: 'NGN' }] });
   const l = ctx.db.one('SELECT * FROM loans WHERE id = ?', loan.id);
   ctx.db.run('UPDATE loans SET installments = ? WHERE id = ?', JSON.stringify(JSON.parse(l.installments).map((i, n) => n === 0 ? { ...i, due_at: Date.now() - 1000 } : i)), loan.id);
   await ctx.products.tick();
