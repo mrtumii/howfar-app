@@ -6,6 +6,7 @@
 
   // ---------------- Bills ----------------
   const CATS = [['airtime', 'Airtime', 'bolt'], ['data', 'Data', 'globe'], ['electricity', 'Electricity', 'sparkle'], ['tv', 'Cable TV', 'card']];
+  const item_code_of = b => b.item_code || (b.category === 'electricity' && /prepaid/i.test(b.item) ? 'PREPAID' : '');
   function billsScreen() {
     const st = S.bill ||= { cat: 'airtime' };
     const box = h('div', h('div.empty', h('span.spinner')));
@@ -28,7 +29,7 @@
         const b = await api('POST', '/v1/bills', { category: st.cat, item_code: st.item, customer: cust.value, amount, pin }, { idem: st.idem ||= uuid() });
         S.bill = { cat: st.cat }; await loadAll();
         if (b.status === 'reversed') throw new Error('The biller declined it. You have been refunded in full.');
-        success(b.status === 'successful' ? 'Payment successful' : 'Payment processing', money(b.amount, 'NGN'), [kv('Product', b.item), kv('Customer', b.customer_name || b.customer), b.fee ? kv('Fee', money(b.fee, 'NGN')) : null,
+        success(b.status === 'successful' ? (b.token || !/PREPAID/i.test(item_code_of(b)) ? 'Payment successful' : 'Paid, token on its way') : 'Payment processing', money(b.amount, 'NGN'), [b.status_message ? h('p.small', { style: { margin: '0 0 8px' } }, b.status_message) : null, kv('Product', b.item), kv('Customer', b.customer_name || b.customer), b.fee ? kv('Fee', money(b.fee, 'NGN')) : null,
           b.token ? h('div', { style: { marginTop: '8px' } }, h('div.tiny.faint', 'Meter token'), h('div', { style: { fontSize: '20px', fontWeight: 650, letterSpacing: '.06em' } }, b.token), b.units ? h('div.faint.small', b.units) : null) : null]);
       }) }, 'Pay');
       box.replaceChildren(...[ // replaceChildren turns null into the text "null", so drop empty slots
@@ -38,7 +39,7 @@
         item?.fee ? h('p.faint.small', `Convenience fee ${money(item.fee, 'NGN')}`) : null, btn].filter(Boolean));
     }).catch(e => box.replaceChildren(h('div.empty', e.message)));
     const hist = h('div');
-    api('GET', '/v1/bills').then(r => r.data.length && hist.replaceChildren(h('h3', 'Recent'), h('div.list', r.data.slice(0, 6).map(b => h('div.item', h('div.avatar', icon('bolt', 18)), h('div.grow', h('strong', b.item), h('div.faint.small', `${b.customer} · ${ago(b.created_at)}${b.token ? ' · token ' + b.token : ''}`)), h('div', { style: { textAlign: 'right' } }, h('div.amt', money(b.amount, 'NGN')), b.status !== 'successful' ? statusBadge(b.status) : null)))))).catch(() => {});
+    api('GET', '/v1/bills').then(r => r.data.length && hist.replaceChildren(h('h3', 'Recent'), h('div.list', r.data.slice(0, 6).map(b => h('div.item', h('div.avatar', icon('bolt', 18)), h('div.grow', h('strong', b.item), h('div.faint.small', `${b.customer} · ${ago(b.created_at)}${b.token ? ' · token ' + b.token : ''}`), b.status !== 'successful' || (!b.token && b.category === 'electricity') ? h('div.small', { style: { marginTop: '4px' } }, b.status_message) : null), h('div', { style: { textAlign: 'right' } }, h('div.amt', money(b.amount, 'NGN')), b.status !== 'successful' ? statusBadge(b.status) : null)))))).catch(() => {});
     return h('div.screen', topbar('Pay bills'), h('div.seg', CATS.map(([k, l]) => h('button' + (st.cat === k ? '.on' : ''), { onclick: () => { S.bill = { cat: k }; render(); } }, l))), box, hist);
   }
 

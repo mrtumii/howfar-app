@@ -116,12 +116,18 @@ class SandboxProvider {
     if (c.endsWith('0000')) return { valid: false, reason: 'Customer not found at biller' };
     return { valid: true, customer_name: phoneLike ? null : ['MUSA ABDULLAHI', 'GRACE EFFIONG', 'IFEOMA NWOSU'][c.length % 3], customer: c };
   }
-  async payBill({ item, amount }) {
+  // Test triggers: customer ending 9999 = biller never answers; 8888 = paid, but the token arrives only on requery.
+  async payBill({ item, amount, customer }) {
     this.calls.push(['bill', item.item_code, amount]);
+    const c = String(customer || ''), ref = this.ref('BILL');
     const token = /PREPAID/.test(item.item_code) ? Array.from({ length: 5 }, () => String(crypto.randomInt(1000, 9999))).join('-') : null;
-    return { provider_ref: this.ref('BILL'), status: 'successful', token, units: token ? (amount / 100 / 225).toFixed(1) + ' kWh' : null };
+    const units = token ? (amount / 100 / 225).toFixed(1) + ' kWh' : null;
+    this.billState = this.billState || new Map();
+    if (c.endsWith('9999')) { this.billState.set(ref, { status: 'pending' }); return { provider_ref: ref, status: 'pending' }; }
+    if (c.endsWith('8888') && token) { this.billState.set(ref, { status: 'successful', token, units }); return { provider_ref: ref, status: 'successful', token: null, units: null }; }
+    return { provider_ref: ref, status: 'successful', token, units };
   }
-  async verifyBill() { return { status: 'successful' }; }
+  async verifyBill(ref) { return (this.billState && this.billState.get(ref)) || { status: 'successful' }; }
   // ---- identity ----
   async identity({ type, value, selfie }) {
     // ending 9 = watch-listed, ending 0 = name mismatch (review)

@@ -6,3 +6,4 @@ One line per agent run: date, agent, what shipped or broke, one lesson.
 - 2026-12-19 scout: pulled 180-day Play reviews for 5 apps (NODE_USE_ENV_PROXY=1 needed for google-play-scraper). Kuda lowest recent rating 4.12, 15% 1-2 star.
 - 2026-12-19 researcher: complaints.md from 2,691 low-star reviews (Kuda, GTWorld, PalmPay). Top: support silence, debited-not-delivered, locks. Lesson: Howfar's own risk holds could cause complaint 3.
 - 2026-12-19 builder+tester: complaint 2 (transfers): session ID on receipts, delay notice with WAT deadline, ops stuck list, no blind auto-reversal. Bills next. Lesson: never auto-reverse an unconfirmed payout.
+- 2026-12-19 builder+tester: complaint 2 (bills): status messages, one delay notice with refund deadline, token requery for paid-but-no-token meters, ops stuck-bills list. Lesson: a paid prepaid bill without a token is not done.
