@@ -11,6 +11,7 @@ const { Core, TIERS, sha256 } = require('./core');
 const { Payments, FUND_METHODS } = require('./payments');
 const { Gateway } = require('./gateway');
 const { Support } = require('./support');
+const { Holds } = require('./holds');
 const { Products } = require('./products');
 const { Collections } = require('./collections');
 const { RAILS, validateBeneficiary } = require('./rails');
@@ -51,6 +52,8 @@ function loadConfig(env = process.env) {
     transferDelayAfterMs: Number(env.TRANSFER_DELAY_AFTER_MS ?? 15 * 60_000),
     supportReplyMoneyMs: Number(env.SUPPORT_REPLY_MONEY_MIN ?? 120) * 60_000,
     supportReplyOtherMs: Number(env.SUPPORT_REPLY_OTHER_MIN ?? 480) * 60_000,
+    // complaints.md #3: a person decides on every held transfer within this window, or it escalates to a team lead.
+    holdDecideMs: Number(env.HOLD_DECIDE_MIN ?? 60) * 60_000,
     billDelayAfterMs: Number(env.BILL_DELAY_AFTER_MS ?? 10 * 60_000),
     transferResolveWithinMs: Number(env.TRANSFER_RESOLVE_WITHIN_MS ?? 24 * 3600_000),
     allowLocalWebhooks: env.ALLOW_LOCAL_WEBHOOKS === '1',
@@ -83,6 +86,7 @@ function createContext({ config = loadConfig(), env = process.env, dbFile, provi
   ctx.collections = new Collections(ctx);
   ctx.products = new Products(ctx);
   ctx.support = new Support(ctx);
+  ctx.holds = new Holds(ctx);
   ctx.payments.collections = ctx.collections;
   ctx.payments.gateway = ctx.gateway;
   ctx.payments.products = ctx.products;
@@ -248,6 +252,10 @@ function buildRoutes(ctx) {
     route('POST', '/v1/support/cases', 'user', (req) => ctx.support.open(req.user, req.body || {})),
     route('GET', '/v1/support/cases/{id}', 'user', (req, p) => ctx.support.view(ctx.support.mine(req.user, p.id))),
     route('POST', '/v1/support/cases/{id}/messages', 'user', (req, p) => ctx.support.reply(req.user, p.id, req.body?.message)),
+    // holds (complaints.md #3): what is held, why, what releases it, and when a person decides
+    route('GET', '/v1/holds', 'user', (req) => ({ data: ctx.holds.open(req.user) })),
+    // under /v1/identity/ so it gets the identity rate limits and selfie-sized body limit
+    route('POST', '/v1/identity/holds/{id}/release', 'user', (req, p) => ctx.holds.selfRelease(req.user, p.id, req.body || {}, pin(req))),
     // bills
     route('GET', '/v1/bills/{category}/items', 'user', async (req, p) => ({ data: await ctx.products.billCatalog(p.category) })),
     route('POST', '/v1/bills/{category}/validate', 'user', (req, p) => ctx.products.validateBill(p.category, req.body)),
@@ -293,6 +301,7 @@ function buildRoutes(ctx) {
     route('GET', '/v1/ops/support', 'ops', (req) => ({ data: ctx.support.queue({ status: req.query?.status }), stats: ctx.support.stats() })),
     route('GET', '/v1/ops/support/{id}', 'ops', (req, p) => ctx.support.caseForOps(p.id)),
     route('POST', '/v1/ops/support/{id}/reply', 'ops', (req, p) => ctx.support.agentReply(p.id, req.body || {})),
+    route('GET', '/v1/ops/holds', 'ops', () => ({ data: ctx.holds.queue() })),
     route('GET', '/v1/ops/stuck-bills', 'ops', () => ({ data: ctx.products.stuckBills() })),
     route('GET', '/v1/ops/reviews', 'ops', () => ({ data: db.all("SELECT * FROM transfers WHERE status = 'in_review' ORDER BY created_at").map(t => ({ ...pay.presentTransfer(t), risk_score: t.risk_score, risk_reasons: JSON.parse(t.risk_reasons || '[]') })) })),
     route('POST', '/v1/ops/reviews/{id}', 'ops', async (req, p) => pay.reviewDecision(p.id, req.body.decision === 'approve' ? 'approve' : 'reject')),

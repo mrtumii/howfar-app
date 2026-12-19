@@ -7,13 +7,14 @@
   const arg = () => (location.hash || '').slice(2).split('/')[1];
 
   // Opened from a transaction: #/help?ref=transfer:tr_123 is awkward on hash routes, so the caller sets this first.
-  window.HFApp.openHelp = (ref) => { window.HFApp.helpRef = ref || null; go('help'); };
+  window.HFApp.openHelp = (ref, topic) => { window.HFApp.helpRef = ref || null; window.HFApp.helpTopic = topic || null; go('help'); };
 
   function helpScreen() {
     const ref = window.HFApp.helpRef;
     const box = h('div', h('div.empty', h('span.spinner')));
     Promise.all([api('GET', '/v1/support/topics'), api('GET', '/v1/support/cases')]).then(([t, c]) => {
-      const topic = h('select.input', t.data.map(x => h('option', { value: x.id, selected: ref && x.id === 'money_missing' }, x.label)));
+      const want = window.HFApp.helpTopic || (ref ? 'money_missing' : null);
+      const topic = h('select.input', t.data.map(x => h('option', { value: x.id, selected: x.id === want }, x.label)));
       const msg = h('textarea.input', { rows: 4, maxlength: 2000, placeholder: 'What happened? No PIN, OTP or card numbers, please.' });
       box.replaceChildren(
         h('div.card',
@@ -25,7 +26,7 @@
             const body = { topic: topic.value, message: msg.value };
             if (ref) Object.assign(body, { ref_kind: ref.kind, ref_id: ref.id });
             const r = await api('POST', '/v1/support/cases', body);
-            window.HFApp.helpRef = null;
+            window.HFApp.helpRef = null; window.HFApp.helpTopic = null;
             toast(`Request ${r.number} sent`); go('case/' + r.id);
           }) }, 'Send to Howfar Support')),
         c.data.length ? h('h3', 'Your requests') : null,

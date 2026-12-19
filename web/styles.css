@@ -158,3 +158,9 @@ button.item:disabled { opacity: .55; cursor: not-allowed; }
   .sheet { max-width: 640px; }
 }
 .timeline .ev.delayed::before, .timeline .ev.escalated::before { background: var(--warn); }
+
+/* complaints.md #3: a hold is shown, never hidden */
+.banner.hold { border-color: var(--warn); }
+.card.hold { border: 1px solid var(--warn); margin-top: 12px; }
+.card.hold h4 { margin: 12px 0 2px; font-size: 13px; }
+.card.hold p { margin: 0; }

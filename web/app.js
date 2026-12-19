@@ -85,15 +85,15 @@ function askPin(title = 'Enter your PIN', sub) {
 
 // ---------- data ----------
 async function loadAll() {
-  const [me, w, act, n] = await Promise.all([api('GET', '/v1/me'), api('GET', '/v1/wallets'), api('GET', '/v1/activity?limit=30'), api('GET', '/v1/notifications')]);
-  S.user = me; S.wallets = w.wallets; S.totalNgn = w.total_ngn; S.activity = act.data; S.notif = n;
+  const [me, w, act, n, hl] = await Promise.all([api('GET', '/v1/me'), api('GET', '/v1/wallets'), api('GET', '/v1/activity?limit=30'), api('GET', '/v1/notifications'), api('GET', '/v1/holds').catch(() => ({ data: [] }))]);
+  S.user = me; S.wallets = w.wallets; S.totalNgn = w.total_ngn; S.activity = act.data; S.notif = n; S.holds = hl.data;
   if (!wallet(S.cur)) S.cur = S.wallets[0]?.currency || 'NGN';
 }
 async function refreshLight() {
   try {
-    const [w, act, n] = await Promise.all([api('GET', '/v1/wallets'), api('GET', '/v1/activity?limit=30'), api('GET', '/v1/notifications')]);
-    const changed = JSON.stringify(w.wallets) !== JSON.stringify(S.wallets) || n.unread !== S.notif.unread;
-    S.wallets = w.wallets; S.totalNgn = w.total_ngn; S.activity = act.data; S.notif = n;
+    const [w, act, n, hl] = await Promise.all([api('GET', '/v1/wallets'), api('GET', '/v1/activity?limit=30'), api('GET', '/v1/notifications'), api('GET', '/v1/holds').catch(() => ({ data: S.holds || [] }))]);
+    const changed = JSON.stringify(w.wallets) !== JSON.stringify(S.wallets) || n.unread !== S.notif.unread || JSON.stringify(hl.data) !== JSON.stringify(S.holds);
+    S.wallets = w.wallets; S.totalNgn = w.total_ngn; S.activity = act.data; S.notif = n; S.holds = hl.data;
     return changed;
   } catch (e) { if (e.status === 401) signOut(); return false; }
 }
@@ -189,9 +189,51 @@ function homeScreen() {
   return h('div.screen',
     h('div.topbar', h('div.avatar', initials(u.name)), h('div.grow', h('div.faint.small', 'Good to see you'), h('strong', u.name || '@' + u.handle)),
       h('button.iconbtn', { onclick: () => go('notifications'), 'aria-label': 'Notifications' }, icon('bell'), S.notif.unread ? h('span.dot') : null)),
-    hero, verify, tiles,
+    hero, (S.holds || []).map(holdBanner), verify, tiles,
     h('div.row.between', h('h3', 'Recent activity'), h('button.btn.small.ghost', { onclick: () => go('activity') }, 'See all')),
     activityList(S.activity.slice(0, 6)));
+}
+// ---------- holds (complaints.md #3): what is held, why, what releases it, and when a person decides ----------
+// Same clock as the server's messages (Lagos time), whatever timezone the phone is set to.
+const decideTime = (iso) => new Date(iso).toLocaleString('en-GB', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }) + ' WAT';
+function holdBanner(hd) {
+  return h('button.banner.hold', { style: { marginTop: '12px', width: '100%', textAlign: 'left', color: 'inherit' }, onclick: () => go('transfer/' + hd.ref_id) },
+    icon('shield'), h('div.grow', h('strong', `${money(hd.amount, hd.currency)} held for a check`),
+      h('div.muted.small', hd.escalated ? 'We are late deciding. A team lead has it.' : hd.can_self_release ? 'Release it yourself in a minute, or a person decides by ' + decideTime(hd.decide_by) + '.' : 'A person decides by ' + decideTime(hd.decide_by) + '. The rest of your money works as normal.')), icon('chev'));
+}
+function holdCard(hd) {
+  if (!hd || hd.status !== 'open') return null;
+  return h('div.card.hold',
+    h('div.row', icon('shield', 18), h('strong', `${money(hd.amount, hd.currency)} is held. The rest of your money works as normal.`)),
+    h('h4', 'Why'), h('p.small', hd.reason),
+    h('h4', 'What happens next'), h('p.small', hd.next_step),
+    h('p.small.faint', hd.escalated ? 'We are late deciding, sorry. A team lead now has it.' : 'If you do nothing, a person decides by ' + decideTime(hd.decide_by) + '. We will not keep it longer without telling you.'),
+    hd.can_self_release ? h('button.btn', { style: { marginTop: '8px' }, onclick: () => openRelease(hd) }, icon('user', 18), "Confirm it's me") : null,
+    h('button.btn.ghost', { style: { marginTop: '8px' }, onclick: () => window.HFApp.openHelp({ kind: 'transfer', id: hd.ref_id, label: `your held ${money(hd.amount, hd.currency)} transfer` }, 'account_locked') }, icon('sparkle', 18), 'Talk to a person'));
+}
+function openRelease(hd) {
+  const st = { type: 'nin' };
+  const num = h('input.input', { inputmode: 'numeric', maxlength: 11, placeholder: '11 digits', autocomplete: 'off', 'aria-label': 'BVN or NIN', oninput: (e) => (st.value = e.target.value.replace(/\D/g, '')) });
+  const label = h('span', 'Take a live selfie');
+  const cam = h('input', { type: 'file', accept: 'image/*', capture: 'user', style: { display: 'none' }, onchange: (e) => { const f = e.target.files[0]; if (f) readImage(f, (d) => { st.selfie = d; label.textContent = 'Selfie added · retake'; }); } });
+  const pick = (t) => h('button.chip' + (st.type === t ? '.on' : ''), { onclick: (e) => { st.type = t; [...e.currentTarget.parentNode.children].forEach(c => c.classList.toggle('on', c === e.currentTarget)); } }, t.toUpperCase());
+  sheet((close) => [
+    h('h2', "Confirm it's you"),
+    h('p.muted.small', 'Use the BVN or NIN already on your account, then take a selfie. We match your face to the photo on that ID. If it matches, the transfer goes straight away.'),
+    h('div.row', { style: { gap: '8px', margin: '10px 0' } }, pick('nin'), pick('bvn')),
+    h('label.field', h('span', 'Number'), num), cam,
+    h('button.btn.ghost', { onclick: () => cam.click() }, icon('user', 18), label),
+    h('p.faint.small', 'We never store your BVN, NIN or selfie, only the result. Someone with your phone and PIN still cannot pass this.'),
+    h('button.btn', { style: { marginTop: '8px' }, onclick: async () => {
+      if (String(st.value || '').length !== 11) return toast('Enter all 11 digits', true);
+      if (!st.selfie) return toast('Take a selfie first', true);
+      close();
+      const pin = await askPin("Confirm it's you", 'Enter your PIN to finish'); if (!pin) return;
+      try {
+        await api('POST', `/v1/identity/holds/${hd.id}/release`, { type: st.type, value: st.value, selfie_image: st.selfie, pin });
+        toast('Thanks, it is you. Your transfer is on its way.'); await loadAll(); render();
+      } catch (e) { toast(e.message, true); quiet(loadAll().then(render)); }
+    } }, 'Check and release')]);
 }
 function tile(ic, title, sub, onclick) { return h('button.tile', { onclick }, h('div.ic', icon(ic)), h('div', h('strong', title), h('div.faint.small', sub))); }
 function activityList(rows) {
@@ -375,6 +417,7 @@ function sendAbroad(st) {
         S.send = null; S.bens = null; await loadAll(); go('transfer/' + t.id);
       } catch (e) {
         if (e.code === 'quote_expired') { st.step = 'amount'; render(); throw new Error('The rate lock expired. Compare again for a fresh rate.'); }
+        if (e.code === 'blocked_by_risk') { S.send = null; toast(e.message, true); window.HFApp.openHelp(null, 'account_locked'); return; }
         throw e;
       }
     }) }, 'Send ' + money(o.total_debit, o.source_currency));
@@ -399,12 +442,13 @@ function transferScreen(trId) {
     const terminal = ['settled', 'reversed'].includes(t.status);
     const steps = [...t.timeline];
     const late = t.status === 'processing' && t.resolve_by;
-    if (!terminal) steps.push({ status: 'pending', note: t.status === 'in_review' ? 'Compliance check in progress' : late ? "Waiting for the receiving bank's answer" : `Arriving ${eta(t.eta_seconds).toLowerCase()}` });
+    if (!terminal) steps.push({ status: 'pending', note: t.status === 'in_review' ? (t.hold ? 'A person decides by ' + decideTime(t.hold.decide_by) : 'Being checked') : late ? "Waiting for the receiving bank's answer" : `Arriving ${eta(t.eta_seconds).toLowerCase()}` });
     box.replaceChildren(
-      h('div.card', { style: { textAlign: 'center' } }, h('div.muted.small', t.status === 'settled' ? 'Delivered' : t.status === 'reversed' ? 'Returned to you' : late ? 'Waiting for the bank' : 'On its way'),
+      h('div.card', { style: { textAlign: 'center' } }, h('div.muted.small', t.status === 'settled' ? 'Delivered' : t.status === 'reversed' ? 'Returned to you' : t.status === 'in_review' ? 'Held for a check' : late ? 'Waiting for the bank' : 'On its way'),
         h('div', { style: { fontSize: '30px', fontWeight: 650, margin: '4px 0' } }, money(t.receive_amount, t.dest_currency)),
         h('div.muted', `to ${t.beneficiary.name}`), h('div', { style: { marginTop: '8px' } }, statusBadge(t.status)),
-        t.status_message ? h('p.small', { style: { margin: '10px 0 0' } }, t.status_message) : null),
+        t.status_message && !(t.status === 'in_review' && t.hold?.status === 'open') ? h('p.small', { style: { margin: '10px 0 0' } }, t.status_message) : null),
+      ...[t.status === 'in_review' ? holdCard(t.hold) : null].filter(Boolean),
       h('h3', 'Tracking'), h('div.card', h('div.timeline', steps.map(s => h('div.ev.' + s.status, h('strong', { style: { textTransform: 'capitalize' } }, s.status.replace('_', ' ')), h('div.muted.small', s.note), s.at ? h('div.faint.small', new Date(s.at).toLocaleString()) : null)))),
       h('h3', 'Details'), h('div.card', kv('Route', t.rail_name), kv('You sent', money(t.send_amount, t.source_currency)), kv('Fee', money(t.fee, t.source_currency)),
         t.source_currency !== t.dest_currency ? kv('Rate', rateText(t.source_currency, t.dest_currency, t.fx_rate)) : null, kv('Total debit', money(t.total_debit, t.source_currency)),
