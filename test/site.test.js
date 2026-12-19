@@ -81,3 +81,12 @@ test('live rates never sit on "Loading" forever', () => {
   const js = fs.readFileSync(path.join(SITE, 'site.js'), 'utf8');
   assert.match(js, /AbortController|setTimeout/, 'rates fetch has a timeout');
 });
+
+test('site and app link to the same official social accounts, and only confirmed handles', () => {
+  const app = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
+  for (const url of ['https://x.com/howfarpay', 'https://instagram.com/howfarpay']) {
+    for (const f of pages) assert.ok(read(f).includes(`href="${url}"`), `${f} footer has no ${url}`);
+    assert.ok(app.includes(url), `app profile has no ${url}`);
+  }
+  for (const src of [...pages.map(read), app]) assert.doesNotMatch(src, /facebook\.com\/|tiktok\.com|linkedin\.com\/company/i, 'unconfirmed social link');
+});
