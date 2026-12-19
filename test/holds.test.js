@@ -45,7 +45,7 @@ async function heldCustomer(phone, nin) {
 const bal = async (token) => (await api('GET', '/v1/wallets', { token })).body.wallets.find(w => w.currency === 'NGN').balance;
 
 test.before(async () => {
-  const config = { ...loadConfig({ STAGE: 'sandbox' }), settlementDelayMs: 0, publicUrl: 'http://test', holdDecideMs: 60 * 60_000 };
+  const config = { ...loadConfig({ STAGE: 'sandbox' }), settlementDelayMs: 0, publicUrl: 'http://test', holdDecideMs: 60 * 60_000, newPhoneLimitNgn: 100_000_000_00 }; // new-phone cap is tested in recovery.test.js
   ctx = createContext({ config, dbFile: ':memory:', provider: new SandboxProvider({ timeScale: 0 }), frozenFx: true, log: () => {} });
   server = createServer(ctx);
   await new Promise(r => server.listen(0, r));

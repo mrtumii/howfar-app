@@ -54,6 +54,9 @@ function loadConfig(env = process.env) {
     supportReplyOtherMs: Number(env.SUPPORT_REPLY_OTHER_MIN ?? 480) * 60_000,
     // complaints.md #3: a person decides on every held transfer within this window, or it escalates to a team lead.
     holdDecideMs: Number(env.HOLD_DECIDE_MIN ?? 60) * 60_000,
+    // complaints.md #4: an unconfirmed new phone can send this much (kobo) for this many hours, or full limits after a selfie.
+    newPhoneLimitNgn: Number(env.NEW_PHONE_LIMIT_NGN ?? 20_000) * 100,
+    newPhoneHours: Number(env.NEW_PHONE_HOURS ?? 24),
     billDelayAfterMs: Number(env.BILL_DELAY_AFTER_MS ?? 10 * 60_000),
     transferResolveWithinMs: Number(env.TRANSFER_RESOLVE_WITHIN_MS ?? 24 * 3600_000),
     allowLocalWebhooks: env.ALLOW_LOCAL_WEBHOOKS === '1',
@@ -142,6 +145,8 @@ function buildRoutes(ctx) {
     route('POST', '/v1/me/pin', 'user', (req) => core.setPin(req.user, req.body.pin, req.body.current_pin)),
     route('POST', '/v1/identity/verify', 'user', (req) => core.verifyIdentity(req.user, req.body)),
     route('POST', '/v1/identity/document', 'user', (req) => core.verifyDocument(req.user, req.body)),
+    // complaints.md #4: new phone, same number. Selfie confirms the phone (and can reset a forgotten PIN).
+    route('POST', '/v1/identity/new-phone', 'user', (req) => core.confirmNewPhone(req.user, req.body || {})),
     route('GET', '/v1/me/devices', 'user', (req) => ({ data: core.devices(req.user) })),
     route('POST', '/v1/me/devices/{id}/revoke', 'user', (req, p) => core.revokeDevice(req.user, p.id, pin(req))),
     route('GET', '/v1/limits', 'user', (req) => core.limits(req.user)),

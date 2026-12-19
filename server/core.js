@@ -2,7 +2,7 @@
 // Users, authentication (OTP + session + PIN), identity/KYC tiers and limits.
 const crypto = require('node:crypto');
 const { id, now } = require('./db');
-const { MoneyError, CURRENCIES, factor } = require('./money');
+const { MoneyError, CURRENCIES, factor, format } = require('./money');
 
 const sha256 = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 const SESSION_TTL = 30 * 24 * 3600_000;
@@ -71,7 +71,7 @@ class Core {
     const dev = this.registerDevice(user, device);
     const token = 'hf_sess_' + crypto.randomBytes(32).toString('base64url');
     this.db.run('INSERT INTO sessions (token_hash, user_id, expires_at, device_hash) VALUES (?,?,?,?)', sha256(token), user.id, now() + SESSION_TTL, dev?.device_hash || null);
-    return { token, is_new: isNew, user: this.presentUser(user), new_device: !!dev?.is_new };
+    return { token, is_new: isNew, user: this.presentUser(user), new_device: !!dev?.is_new, new_phone: dev?.new_phone_until > now() ? this.newPhoneInfo(user, dev) : null };
   }
 
   createUser({ phone = null, email = null, name = null, handle = null, tier = 1, country = 'NG' }) {
@@ -97,6 +97,7 @@ class Core {
     }
     const u = this.db.one('SELECT * FROM users WHERE id = ?', s.user_id);
     if (u) u._device_hash = s.device_hash || null;
+    if (u && s.device_hash) { const d = this.db.one('SELECT first_seen, new_phone_until FROM devices WHERE device_hash = ? AND user_id = ?', s.device_hash, s.user_id); if (d?.new_phone_until > now()) u._new_phone = { since: d.first_seen, until: d.new_phone_until }; }
     return u;
   }
 
@@ -108,21 +109,77 @@ class Core {
     const h = this.deviceHash(device);
     const d = this.db.one('SELECT * FROM devices WHERE device_hash = ? AND user_id = ?', h, user.id);
     if (d) {
-      if (d.revoked_at) throw new MoneyError('device_revoked', 'This device was removed from your account. Contact support to restore it.', 403);
+      if (d.revoked_at) throw new MoneyError('device_revoked', 'This phone was signed out of your account. Sign in on your newer phone, then go to Profile, Get help, and a person will restore this one.', 403);
       this.db.run('UPDATE devices SET last_seen = ? WHERE id = ?', now(), d.id);
-      return { device_hash: h, is_new: false };
+      return { device_hash: h, is_new: false, new_phone_until: d.new_phone_until };
     }
     const others = this.db.one('SELECT COUNT(DISTINCT user_id) c FROM devices WHERE device_hash = ? AND user_id != ?', h, user.id).c;
-    this.db.run('INSERT INTO devices (id, device_hash, user_id, label, first_seen, last_seen) VALUES (?,?,?,?,?,?)', id('dev'), h, user.id, label, now(), now());
+    // complaints.md #4: a new phone works straight away, up to a small stated limit, until the owner confirms it with a
+    // selfie (full limits at once) or the cooling period ends. A SIM-swapper with the OTP alone can only move that much.
     const known = this.db.one('SELECT COUNT(*) c FROM devices WHERE user_id = ?', user.id).c;
+    const until = known > 0 ? now() + this.newPhoneHours() * 3600_000 : 0;
+    this.db.run('INSERT INTO devices (id, device_hash, user_id, label, first_seen, last_seen, new_phone_until) VALUES (?,?,?,?,?,?,?)', id('dev'), h, user.id, label, now(), now(), until);
     this.audit(user.id, 'device.new', null, { shared_with_accounts: others });
-    if (known > 1) this.notify(user.id, 'security', 'New device signed in', 'Your Howfar account was just opened on a new device. If this was not you, remove it in Profile → Devices and contact support.', null);
-    return { device_hash: h, is_new: true };
+    if (known > 0) this.notify(user.id, 'security', 'New phone signed in', `Your Howfar account was just opened on a new phone. Until you confirm it with a selfie it can send up to ${format(this.newPhoneLimit(), 'NGN')}. If this was not you, tap Get help now.`, null);
+    return { device_hash: h, is_new: true, new_phone_until: until, first_seen: now() };
   }
   devices(user) {
     return this.db.all('SELECT id, label, first_seen, last_seen, revoked_at, device_hash FROM devices WHERE user_id = ? ORDER BY last_seen DESC', user.id)
       .map(d => ({ id: d.id, label: d.label, current: d.device_hash === user._device_hash, first_seen: new Date(d.first_seen).toISOString(), last_seen: new Date(d.last_seen).toISOString(), revoked: !!d.revoked_at }));
   }
+  newPhoneHours() { return Number(this.ctx.config.newPhoneHours ?? 24); }
+  newPhoneLimit() { return Number(this.ctx.config.newPhoneLimitNgn ?? 20_000_00); }
+  newPhoneInfo(user, dev) {
+    const since = dev.first_seen ?? dev.since, until = dev.new_phone_until ?? dev.until;
+    const used = this.spentSinceNgn(user.id, since);
+    const u = this.db.one('SELECT identity_hash FROM users WHERE id = ?', user.id);
+    return { limit_ngn: this.newPhoneLimit(), used_ngn: used, remaining_ngn: Math.max(0, this.newPhoneLimit() - used), until: new Date(until).toISOString(), can_confirm: !!u?.identity_hash };
+  }
+
+  // The owner proves it is them: the BVN/NIN already on the account, a live selfie, and a face match against the photo
+  // behind that BVN/NIN. Used to confirm a new phone, reset a forgotten PIN, and release account-takeover holds.
+  async faceMatchOwner(user, { type, value, selfie_image } = {}, purpose) {
+    const u = this.db.one('SELECT * FROM users WHERE id = ?', user.id);
+    if (!u.identity_hash) throw new MoneyError('no_identity', 'Your account has no BVN or NIN linked yet, so a person needs to check this. Tap Get help.', 403);
+    if (!['nin', 'bvn'].includes(type)) throw new MoneyError('invalid_type', 'Choose BVN or NIN');
+    const v = String(value || '').replace(/\D/g, '');
+    if (v.length !== 11) throw new MoneyError('invalid_identity', `${type.toUpperCase()} is 11 digits`);
+    if (!selfie_image) throw new MoneyError('invalid_selfie', 'Take a live selfie');
+    this.kycAttempt(user);
+    const fail = (reason, msg) => { this.audit(user.id, 'identity.verify', purpose, { status: 'rejected', reason }); throw new MoneyError('face_check_failed', msg, 403); };
+    if (sha256(type + '|' + v + '|' + this.ctx.config.identityPepper) !== u.identity_hash) fail('identity_mismatch', 'That does not match the BVN or NIN on your account.');
+    const live = await this.checkLiveness(user, selfie_image);
+    if (live.decision !== 'passed') fail('liveness_' + live.decision, 'We could not confirm a live selfie. Try again in good light, facing the camera.');
+    let r;
+    try { r = await this.ctx.providers.identity.identity({ type, value: v, selfie: true, selfie_image: String(selfie_image).replace(/^data:image\/\w+;base64,/, '') }); }
+    catch (e) { throw new MoneyError('identity_unavailable', 'Face check is unavailable right now. Try again in a few minutes.', 503); }
+    if (r.status !== 'verified' || r.selfie_passed === false || (r.confidence != null && r.confidence < 80)) fail('face_mismatch', 'Your selfie did not match the photo on your ID.');
+    this.audit(user.id, 'identity.verify', purpose, { status: 'verified', confidence: r.confidence ?? null, liveness: live.probability });
+    return true;
+  }
+
+  // "New phone, same number": confirm this phone with a selfie. Full limits at once, every other phone is signed out,
+  // and an SMS goes to the number on file. If the PIN is forgotten, the same face check sets a new one.
+  async confirmNewPhone(user, { type, value, selfie_image, pin, new_pin } = {}) {
+    if (!user._device_hash) throw new MoneyError('device_required', 'Update the Howfar app to do this', 400);
+    const d = this.db.one('SELECT * FROM devices WHERE device_hash = ? AND user_id = ?', user._device_hash, user.id);
+    if (new_pin != null) {
+      if (!/^\d{4,6}$/.test(String(new_pin))) throw new MoneyError('invalid_pin', 'PIN must be 4 to 6 digits');
+      if (/^(\d)\1+$/.test(new_pin) || '0123456789'.includes(new_pin) || '9876543210'.includes(new_pin)) throw new MoneyError('weak_pin', 'Pick a PIN that is harder to guess');
+    } else this.checkPin(user, pin);
+    await this.faceMatchOwner(user, { type, value, selfie_image }, new_pin != null ? 'pin_reset' : 'new_phone');
+    if (new_pin != null) this.setPin(user, String(new_pin), null, { faceVerified: true });
+    this.db.run('UPDATE devices SET new_phone_until = 0 WHERE id = ?', d.id);
+    const others = this.db.all('SELECT id, device_hash FROM devices WHERE user_id = ? AND id != ? AND revoked_at IS NULL', user.id, d.id);
+    for (const o of others) { this.db.run('UPDATE devices SET revoked_at = ? WHERE id = ?', now(), o.id); this.db.run('DELETE FROM sessions WHERE user_id = ? AND device_hash = ?', user.id, o.device_hash); }
+    this.audit(user.id, 'device.confirmed', d.id, { signed_out: others.length, pin_reset: new_pin != null });
+    const msg = `Your Howfar account is now on a new phone${new_pin != null ? ' with a new PIN' : ''}.${others.length ? ` ${others.length === 1 ? 'Your old phone was' : others.length + ' other phones were'} signed out.` : ''} Not you? Open Howfar and tap Get help.`;
+    this.notify(user.id, 'security', 'New phone confirmed', msg, null);
+    const u = this.db.one('SELECT phone FROM users WHERE id = ?', user.id);
+    if (u.phone && this.ctx.notifier.sendText) this.ctx.notifier.sendText(u.phone, msg).catch(e => this.ctx.log('security sms failed', e.message));
+    return { ok: true, signed_out: others.length, pin_reset: new_pin != null, limits: this.limits(this.db.one('SELECT * FROM users WHERE id = ?', user.id)) };
+  }
+
   revokeDevice(user, deviceId, pin) {
     this.checkPin(user, pin);
     const d = this.db.one('SELECT * FROM devices WHERE id = ? AND user_id = ?', deviceId, user.id);
@@ -152,13 +209,13 @@ class Core {
   }
 
   // ---------- PIN (transaction authorisation) ----------
-  setPin(user, pin, currentPin) {
+  setPin(user, pin, currentPin, { faceVerified = false } = {}) {
     if (!/^\d{4,6}$/.test(String(pin || ''))) throw new MoneyError('invalid_pin', 'PIN must be 4 to 6 digits');
     if (/^(\d)\1+$/.test(pin) || '0123456789'.includes(pin) || '9876543210'.includes(pin)) throw new MoneyError('weak_pin', 'Pick a PIN that is harder to guess');
-    if (user.pin_hash) this.checkPin(user, currentPin);
+    if (user.pin_hash && !faceVerified) this.checkPin(user, currentPin);
     const salt = crypto.randomBytes(16);
     const hash = crypto.scryptSync(String(pin), salt, 32);
-    this.db.run('UPDATE users SET pin_hash = ?, pin_attempts = 0 WHERE id = ?', salt.toString('hex') + ':' + hash.toString('hex'), user.id);
+    this.db.run('UPDATE users SET pin_hash = ?, pin_attempts = 0, pin_locked_until = 0 WHERE id = ?', salt.toString('hex') + ':' + hash.toString('hex'), user.id);
     return { ok: true };
   }
   checkPin(user, pin) {
@@ -281,13 +338,15 @@ class Core {
     const used = this.spentTodayNgn(user.id);
     return {
       tier: user.tier, label: t.label, daily_limit_ngn: t.daily, single_limit_ngn: t.single, balance_cap_ngn: t.balance,
-      used_today_ngn: used, remaining_today_ngn: Math.max(0, t.daily - used), international: t.international, multi_currency: t.multiCurrency
+      used_today_ngn: used, remaining_today_ngn: Math.max(0, t.daily - used), international: t.international, multi_currency: t.multiCurrency,
+      new_phone: user._new_phone && user._new_phone.until > now() ? this.newPhoneInfo(user, user._new_phone) : null
     };
   }
   toNgnMinor(amount, ccy) { return ccy === 'NGN' ? amount : Math.round(amount / factor(ccy) * this.ctx.fx.mid(ccy, 'NGN') * 100); }
-  spentTodayNgn(userId) {
+  spentTodayNgn(userId) { return this.spentSinceNgn(userId, now() - 86400_000); }
+  spentSinceNgn(userId, since) {
     const rows = this.db.all(`SELECT e.amount, e.currency FROM entries e JOIN accounts a ON a.id = e.account_id JOIN transactions t ON t.id = e.txn_id
-      WHERE a.owner_id = ? AND a.id LIKE 'wallet:%' AND e.direction = 'D' AND e.created_at > ? AND t.type IN ('P2P','PAYOUT','CHECKOUT','CARD_SPEND','AUTH_HOLD','AGENT_CASH_OUT_HOLD','BILL')`, userId, now() - 86400_000);
+      WHERE a.owner_id = ? AND a.id LIKE 'wallet:%' AND e.direction = 'D' AND e.created_at >= ? AND t.type IN ('P2P','PAYOUT','CHECKOUT','CARD_SPEND','AUTH_HOLD','AGENT_CASH_OUT_HOLD','BILL')`, userId, since);
     return rows.reduce((s, r) => s + this.toNgnMinor(r.amount, r.currency), 0);
   }
   assertCanSpend(user, amount, ccy, { international = false } = {}) {
@@ -296,6 +355,8 @@ class Core {
     const ngn = this.toNgnMinor(amount, ccy);
     if (ngn > t.single) throw new MoneyError('limit_single', `That is above your single-transfer limit for ${t.label}`, 403, { limit_ngn: t.single });
     if (this.spentTodayNgn(user.id) + ngn > t.daily) throw new MoneyError('limit_daily', `That would pass your daily limit for ${t.label}`, 403, { limit_ngn: t.daily });
+    if (user._new_phone && user._new_phone.until > now() && this.spentSinceNgn(user.id, user._new_phone.since) + ngn > this.newPhoneLimit())
+      throw new MoneyError('limit_new_phone', `On a new phone you can send up to ${format(this.newPhoneLimit(), 'NGN')} until you confirm it's you with a quick selfie.`, 403, { limit_ngn: this.newPhoneLimit(), confirm: true });
   }
   assertCanReceive(userId, amount, ccy) {
     const u = this.db.one('SELECT * FROM users WHERE id = ?', userId);
