@@ -95,3 +95,17 @@ test('bad input is refused with a plain reason', async () => {
   assert.equal((await api('POST', '/v1/support/cases', { token: tok.blessing, body: { topic: 'other', message: 'x'.repeat(2001) } })).status, 400);
   assert.equal((await api('GET', '/v1/support/cases')).status, 401);
 });
+
+test('staff screen: served at /staff/ with no-store and noindex; case detail includes the transaction', async () => {
+  const page = await fetch(base + '/staff/');
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get('cache-control'), 'no-store');
+  assert.match(page.headers.get('x-robots-tag'), /noindex/);
+  assert.match(await page.text(), /Howfar Support/);
+  assert.equal((await fetch(base + '/staff/../server/app.js')).status !== 200, true);
+  const c = (await ops('GET', '/v1/ops/support/' + caseId)).body;
+  assert.equal(c.transaction.type, 'transfer');
+  assert.equal(c.transaction.id, trId);
+  assert.match(c.user.phone, /\*\*\*\*/);
+  assert.equal((await api('GET', '/v1/ops/support/' + caseId)).status, 401);
+});

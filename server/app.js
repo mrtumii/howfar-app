@@ -291,6 +291,7 @@ function buildRoutes(ctx) {
     route('GET', '/v1/ops/readiness', 'ops', () => ({ stage: ctx.config.stage, features: ctx.config.features, licence_gaps: ctx.config.licenceGaps, providers: Object.fromEntries(['payments', 'funding', 'bills', 'identity', 'bureau', 'directDebit'].map(k => [k, ctx.providers[k].name])) })),
     route('GET', '/v1/ops/stuck-transfers', 'ops', () => ({ data: pay.stuckTransfers() })),
     route('GET', '/v1/ops/support', 'ops', (req) => ({ data: ctx.support.queue({ status: req.query?.status }), stats: ctx.support.stats() })),
+    route('GET', '/v1/ops/support/{id}', 'ops', (req, p) => ctx.support.caseForOps(p.id)),
     route('POST', '/v1/ops/support/{id}/reply', 'ops', (req, p) => ctx.support.agentReply(p.id, req.body || {})),
     route('GET', '/v1/ops/stuck-bills', 'ops', () => ({ data: ctx.products.stuckBills() })),
     route('GET', '/v1/ops/reviews', 'ops', () => ({ data: db.all("SELECT * FROM transfers WHERE status = 'in_review' ORDER BY created_at").map(t => ({ ...pay.presentTransfer(t), risk_score: t.risk_score, risk_reasons: JSON.parse(t.risk_reasons || '[]') })) })),
@@ -419,7 +420,10 @@ function createServer(ctx) {
 // One server, three surfaces: the website at /, the web app at /app/ (the same files the iOS/Android apps ship),
 // and hosted checkout pages (/checkout.html, /pay.html, /return.html) at the root for merchant and provider links.
 const SITE_ROOT = path.join(__dirname, '..', 'site');
+// Staff tools live outside web/ so they never ship inside the mobile apps or the public static build.
+const STAFF_ROOT = path.join(__dirname, '..', 'staff');
 function resolveStatic(p) {
+  if (p.startsWith('/staff/')) { const sub = p.slice(6) === '/' ? '/index.html' : p.slice(6); return [path.join(STAFF_ROOT, sub), STAFF_ROOT]; }
   if (p.startsWith('/app/')) { const sub = p.slice(4) === '/' ? '/index.html' : p.slice(4); return [path.join(WEB_ROOT, sub), WEB_ROOT]; }
   if (p === '/') p = '/index.html';
   if (!path.extname(p)) p += '.html';                 // pretty URLs: /business -> business.html
@@ -430,6 +434,7 @@ function resolveStatic(p) {
 function serveStatic(p, res) {
   try { p = decodeURIComponent(p); } catch { res.writeHead(400); return res.end(); }
   if (p === '/app') { res.writeHead(301, { location: '/app/' }); return res.end(); }
+  if (p === '/staff') { res.writeHead(301, { location: '/staff/' }); return res.end(); }
   const [raw, root] = resolveStatic(p);
   const file = path.normalize(raw);
   if (!file.startsWith(root + path.sep)) { res.writeHead(403); return res.end(); }
@@ -439,7 +444,8 @@ function serveStatic(p, res) {
     }
     res.writeHead(200, {
       'content-type': MIME[path.extname(file)] || 'application/octet-stream',
-      'cache-control': file.endsWith('.html') || file.endsWith('sw.js') || file.endsWith('config.js') ? 'no-cache' : 'public, max-age=300',
+      'cache-control': root === STAFF_ROOT ? 'no-store' : file.endsWith('.html') || file.endsWith('sw.js') || file.endsWith('config.js') ? 'no-cache' : 'public, max-age=300',
+      ...(root === STAFF_ROOT ? { 'x-robots-tag': 'noindex, nofollow' } : {}),
       'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin', 'x-frame-options': 'DENY', 'permissions-policy': 'camera=(self), geolocation=(self)',
       'strict-transport-security': 'max-age=31536000; includeSubDomains',
       'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
