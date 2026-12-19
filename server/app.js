@@ -302,6 +302,7 @@ function buildRoutes(ctx) {
     route('GET', '/v1/ops/support/{id}', 'ops', (req, p) => ctx.support.caseForOps(p.id)),
     route('POST', '/v1/ops/support/{id}/reply', 'ops', (req, p) => ctx.support.agentReply(p.id, req.body || {})),
     route('GET', '/v1/ops/holds', 'ops', () => ({ data: ctx.holds.queue() })),
+    route('POST', '/v1/ops/holds/{id}/decide', 'ops', (req, p) => ctx.holds.decide(p.id, req.body || {})),
     route('GET', '/v1/ops/stuck-bills', 'ops', () => ({ data: ctx.products.stuckBills() })),
     route('GET', '/v1/ops/reviews', 'ops', () => ({ data: db.all("SELECT * FROM transfers WHERE status = 'in_review' ORDER BY created_at").map(t => ({ ...pay.presentTransfer(t), risk_score: t.risk_score, risk_reasons: JSON.parse(t.risk_reasons || '[]') })) })),
     route('POST', '/v1/ops/reviews/{id}', 'ops', async (req, p) => pay.reviewDecision(p.id, req.body.decision === 'approve' ? 'approve' : 'reject')),

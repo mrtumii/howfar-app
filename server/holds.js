@@ -49,7 +49,11 @@ class Holds {
   }
   forRef(scope, refId) { return this.db.one('SELECT * FROM holds WHERE scope = ? AND ref_id = ?', scope, refId); }
   close(scope, refId, status, by) {
-    this.db.run("UPDATE holds SET status = ?, decided_at = ?, decided_by = ? WHERE scope = ? AND ref_id = ? AND status = 'open'", status, now(), by, scope, refId);
+    const h = this.db.one("SELECT * FROM holds WHERE scope = ? AND ref_id = ? AND status = 'open'", scope, refId);
+    if (!h) return;
+    this.db.run('UPDATE holds SET status = ?, decided_at = ?, decided_by = ? WHERE id = ?', status, now(), by, h.id);
+    // Declines already tell the customer (money back). A person's release must too, or the customer is left guessing.
+    if (status === 'released' && !String(by).startsWith('self:')) this.core.notify(h.user_id, 'hold', 'Check passed', `Your held ${format(h.amount, h.currency)} was checked and released. It is on its way.`, h.ref_id);
   }
   open(user) { return this.db.all("SELECT * FROM holds WHERE user_id = ? AND status = 'open' ORDER BY created_at", user.id).map(h => this.view(h)); }
   view(h) {
@@ -99,8 +103,35 @@ class Holds {
     return this.view(this.db.one('SELECT * FROM holds WHERE id = ?', h.id));
   }
 
+  // Staff view. Carries the internal risk codes the customer never sees, and a masked phone only.
   queue() {
-    return this.db.all("SELECT * FROM holds WHERE status = 'open' ORDER BY decide_by").map(h => ({ ...this.view(h), user_id: h.user_id, internal_reason: h.reason }));
+    return this.db.all("SELECT * FROM holds WHERE status = 'open' ORDER BY decide_by").map(h => this.forOps(h));
+  }
+  forOps(h) {
+    const u = this.db.one('SELECT id, name, phone, tier, created_at FROM users WHERE id = ?', h.user_id) || {};
+    const phone = String(u.phone || '');
+    const t = h.scope === 'transfer' ? this.db.one('SELECT * FROM transfers WHERE id = ?', h.ref_id) : null;
+    const c = this.db.one("SELECT id, number FROM support_cases WHERE ref_kind = ? AND ref_id = ? AND status != 'resolved' ORDER BY created_at DESC LIMIT 1", h.scope, h.ref_id);
+    return {
+      ...this.view(h), user_id: h.user_id, internal_reason: h.reason, decided_by: h.decided_by || null,
+      user: { name: u.name || null, phone: phone ? phone.slice(0, 4) + '****' + phone.slice(-3) : null, tier: u.tier, joined: u.created_at ? new Date(u.created_at).toISOString() : null },
+      transfer: t ? { ...this.ctx.payments.presentTransfer(t), risk_score: t.risk_score, risk_reasons: JSON.parse(t.risk_reasons || '[]') } : null,
+      support_case: c || null
+    };
+  }
+  // A named person decides. Release sends the money; decline returns it. Both are recorded against that person.
+  async decide(holdId, { decision, agent, note } = {}) {
+    const h = this.db.one('SELECT * FROM holds WHERE id = ?', holdId);
+    if (!h) throw new MoneyError('not_found', 'Hold not found', 404);
+    if (h.status !== 'open') throw new MoneyError('hold_closed', 'Someone already decided this hold', 409);
+    if (!['release', 'decline'].includes(decision)) throw new MoneyError('invalid_decision', 'Choose release or decline');
+    const who = String(agent || '').trim().slice(0, 60);
+    if (!who) throw new MoneyError('invalid_agent', 'Sign the decision with your name');
+    const why = String(note || '').trim().slice(0, 500);
+    if (decision === 'decline' && why.length < 5) throw new MoneyError('invalid_note', 'Write why you are declining. It stays internal.');
+    this.core.audit('ops:' + who, 'hold.' + decision, h.id, { note: why || null, ref: h.ref_id });
+    if (h.scope === 'transfer') await this.ctx.payments.reviewDecision(h.ref_id, decision === 'release' ? 'approve' : 'reject', 'ops:' + who);
+    return this.forOps(this.db.one('SELECT * FROM holds WHERE id = ?', h.id));
   }
   tick() {
     for (const h of this.db.all("SELECT * FROM holds WHERE status = 'open' AND escalated_at IS NULL AND decide_by <= ? LIMIT 50", now())) {
