@@ -4,3 +4,4 @@ One line per agent run: date, agent, what shipped or broke, one lesson.
 
 - 2026-12-19 scout: first run. Big apps all 3.9-4.5 on Play; openings are in recent reviews (locks after device change, stuck transfers, KYC waits). Only page samples read; bulk reviews blocked by network. Lesson: use App Store NG ratings and last-90-day reviews, not Play headline rating.
 - 2026-12-19 scout: pulled 180-day Play reviews for 5 apps (NODE_USE_ENV_PROXY=1 needed for google-play-scraper). Kuda lowest recent rating 4.12, 15% 1-2 star.
+- 2026-12-19 researcher: complaints.md from 2,691 low-star reviews (Kuda, GTWorld, PalmPay). Top: support silence, debited-not-delivered, locks. Lesson: Howfar's own risk holds could cause complaint 3.
