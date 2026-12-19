@@ -157,3 +157,4 @@ button.item:disabled { opacity: .55; cursor: not-allowed; }
   .tabbar { max-width: 640px; }
   .sheet { max-width: 640px; }
 }
+.timeline .ev.delayed::before, .timeline .ev.escalated::before { background: var(--warn); }
