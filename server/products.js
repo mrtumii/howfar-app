@@ -444,7 +444,9 @@ class Products {
     this.ledger.post({ type: 'BILL_SETTLE', userId: b.user_id, ref: b.id, idempotencyKey: 'billsettle:' + b.id, entries: [
       { account: this.ledger.sys('in_flight', 'NGN'), dir: 'D', amount: b.amount, currency: 'NGN' },
       { account: this.ledger.sys('settlement:BILLS', 'NGN'), dir: 'C', amount: b.amount, currency: 'NGN' }] });
-    this.db.run("UPDATE bill_payments SET status = 'successful', updated_at = ? WHERE id = ?", now(), b.id);
+    // A prepaid meter payment without a token is not "done" for the user: keep asking the biller for the token.
+    const awaitingToken = this.needsToken(b) && !this.db.one('SELECT token FROM bill_payments WHERE id = ?', b.id).token;
+    this.db.run("UPDATE bill_payments SET status = 'successful', settle_at = ?, updated_at = ? WHERE id = ?", awaitingToken ? now() + 60_000 : null, now(), b.id);
     this.db.run("UPDATE transactions SET status = 'SETTLED' WHERE id = ?", b.txn_id);
   }
   reverseBill(b, reason) {
@@ -457,8 +459,25 @@ class Products {
     this.db.run("UPDATE transactions SET status = 'REVERSED' WHERE id = ?", b.txn_id);
     this.core.notify(b.user_id, 'bill', 'Bill payment refunded', `${reason}. ${format(b.amount + b.fee, 'NGN')} is back in your wallet.`, b.id);
   }
+  needsToken(b) { return /PREPAID/i.test(b.item_code || ''); }
+  // complaints.md #2: one plain sentence on where the user's money is, and when they will have an answer.
+  billStatus(b) {
+    const total = format(b.amount + b.fee, 'NGN');
+    if (b.status === 'reversed') return { message: `Not completed. ${total} is back in your wallet.`, resolve_by: null };
+    if (b.status === 'successful') return this.needsToken(b) && !b.token
+      ? { message: `Paid to the biller. Your meter token has not arrived yet. We keep asking and will notify you; if it is not here by ${lagosTime(b.created_at + BILL_RESOLVE_MS)}, our team chases the biller or refunds you.`, resolve_by: b.created_at + BILL_RESOLVE_MS }
+      : { message: b.token ? `Done. Your token is ${b.token}.` : 'Done. The biller has your payment.', resolve_by: null };
+    return { message: b.delayed_at ? `The biller is slow to confirm. Your money is safe: you will get your ${this.needsToken(b) ? 'token' : 'value'} or a full refund of ${total} by ${lagosTime(b.created_at + BILL_RESOLVE_MS)}.` : 'Sent to the biller. This usually takes under a minute.', resolve_by: b.created_at + BILL_RESOLVE_MS };
+  }
+  stuckBills() {
+    return this.db.all("SELECT * FROM bill_payments WHERE (status = 'processing' AND delayed_at IS NOT NULL) OR (status = 'successful' AND token IS NULL AND item_code LIKE '%PREPAID%') ORDER BY created_at").map(b => ({ ...this.billView(b), user_id: b.user_id, provider_ref: b.provider_ref, overdue: now() > b.created_at + BILL_RESOLVE_MS }));
+  }
   bills(user) { return this.db.all('SELECT * FROM bill_payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 30', user.id).map(b => this.billView(b)); }
-  billView(b) { return { id: b.id, category: b.category, item: b.item_name, customer: b.customer, customer_name: b.customer_name, amount: b.amount, fee: b.fee, status: b.status, token: b.token, units: b.units, created_at: new Date(b.created_at).toISOString() }; }
+  billView(b) {
+    const st = this.billStatus(b);
+    return { id: b.id, category: b.category, item: b.item_name, customer: b.customer, customer_name: b.customer_name, amount: b.amount, fee: b.fee, status: b.status, token: b.token, units: b.units,
+      status_message: st.message, resolve_by: st.resolve_by ? new Date(st.resolve_by).toISOString() : null, created_at: new Date(b.created_at).toISOString() };
+  }
 
   // An auto-collection landed in the wallet: apply it straight away instead of waiting for the next due check.
   async afterCollection(purpose, ref, userId) {
@@ -517,7 +536,25 @@ class Products {
         else if (now() - b.created_at > DAY) { this.db.run('UPDATE bill_payments SET settle_at = ? WHERE id = ?', now() + 3600_000, b.id); this.ctx.log('bill still pending at biller', b.id); }
         else this.db.run('UPDATE bill_payments SET settle_at = ? WHERE id = ?', now() + 60_000, b.id);
       } catch (e) { this.db.run('UPDATE bill_payments SET settle_at = ? WHERE id = ?', now() + 60_000, b.id); }
+      // Tell the user once if the biller is slow, instead of a silent "pending".
+      const cur = this.db.one('SELECT * FROM bill_payments WHERE id = ?', b.id);
+      if (cur.status === 'processing' && !cur.delayed_at && now() - cur.created_at >= (this.ctx.config.billDelayAfterMs ?? 10 * 60_000)) {
+        this.db.run('UPDATE bill_payments SET delayed_at = ? WHERE id = ?', now(), b.id);
+        this.core.notify(b.user_id, 'bill_delayed', 'Bill payment taking longer', `${b.item_name}: the biller has not confirmed yet. You will get it or a full refund by ${lagosTime(b.created_at + BILL_RESOLVE_MS)}.`, b.id);
+      }
+    }
+    // Paid prepaid meters still missing a token: keep asking the biller for it.
+    for (const b of this.db.all("SELECT * FROM bill_payments WHERE status = 'successful' AND token IS NULL AND item_code LIKE '%PREPAID%' AND settle_at IS NOT NULL AND settle_at <= ? LIMIT 20", now())) {
+      try {
+        const v = await this.billsProvider.verifyBill(b.provider_ref || b.id);
+        if (v.token) {
+          this.db.run('UPDATE bill_payments SET token = ?, units = COALESCE(?, units), settle_at = NULL, updated_at = ? WHERE id = ?', v.token, v.units || null, now(), b.id);
+          this.core.notify(b.user_id, 'bill', 'Your meter token', `${b.item_name}: ${v.token}`, b.id);
+        } else this.db.run('UPDATE bill_payments SET settle_at = ? WHERE id = ?', now() + (now() - b.created_at > DAY ? 3600_000 : 60_000), b.id);
+      } catch (e) { this.db.run('UPDATE bill_payments SET settle_at = ? WHERE id = ?', now() + 60_000, b.id); }
     }
   }
 }
+const BILL_RESOLVE_MS = 24 * 3600_000;
+const lagosTime = ms => new Date(ms).toLocaleString('en-GB', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) + ' WAT';
 module.exports = { Products, AGENT_LEVELS, LOAN_PRODUCTS, trueApr, haversineKm, sha256 };

@@ -97,7 +97,7 @@ function open(file = process.env.HOWFAR_DB || 'howfar.db') {
   // Additive migrations for databases created by earlier versions.
   for (const [table, col] of [['charges', 'provider TEXT'], ['charges', 'save_method INTEGER DEFAULT 0'], ['charges', 'purpose TEXT'], ['charges', 'purpose_ref TEXT'],
     ['agents', 'rc_number TEXT'], ['agents', 'registered_name TEXT'], ['loans', 'bureau TEXT'], ['loans', 'consent_at INTEGER'],
-    ['sessions', 'device_hash TEXT'], ['users', 'doc_status TEXT']]) {
+    ['sessions', 'device_hash TEXT'], ['users', 'doc_status TEXT'], ['bill_payments', 'delayed_at INTEGER']]) {
     const name = col.split(' ')[0];
     if (!db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col}`);
   }
