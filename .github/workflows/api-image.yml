@@ -1,7 +1,7 @@
 name: api-image
 # Builds the API Docker image on every push to main and pushes it to ghcr.io/<owner>/howfar-api.
 on:
-  push: { branches: [main], paths: ['server/**', 'web/**', 'site/**', 'Dockerfile', 'package.json'] }
+  push: { branches: [main], paths: ['server/**', 'web/**', 'site/**', 'staff/**', 'Dockerfile', 'package.json'] }
   workflow_dispatch: {}
 permissions: { contents: read, packages: write }
 jobs:
