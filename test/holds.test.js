@@ -171,3 +171,34 @@ test('a blocked transfer moves no money, keeps rule names private, and points to
   assert.doesNotMatch(JSON.stringify(r.body), /sanction/i);
   assert.equal(r.body.error.help_topic, 'account_locked');
 });
+
+test('staff screen: holds come with the customer, the transfer and the internal risk codes, oldest deadline first', async () => {
+  const { tr } = await heldCustomer('08022220009', '82345678901');
+  const q = (await ops('GET', '/v1/ops/holds')).body.data;
+  const row = q.find(x => x.ref_id === tr.id);
+  assert.ok(row.transfer && row.transfer.beneficiary.name === 'Kola Ade');
+  assert.ok(row.transfer.risk_score >= 60 && row.transfer.risk_reasons.some(r => r.code === 'new_device'));
+  assert.match(row.user.phone, /^\+234\*{4}\d{3}$/, 'phone is masked');
+  for (let i = 1; i < q.length; i++) assert.ok(Date.parse(q[i - 1].decide_by) <= Date.parse(q[i].decide_by));
+});
+
+test('staff decide a hold by name: release tells the customer, decline needs a reason, nobody decides twice', async () => {
+  const a = await heldCustomer('08022220010', '92345678901');
+  const dec = (id, body) => ops('POST', `/v1/ops/holds/${id}/decide`, body);
+  assert.equal((await dec(a.tr.hold.id, { decision: 'release' })).body.error.code, 'invalid_agent');
+  const r = await dec(a.tr.hold.id, { decision: 'release', agent: 'Bisi' });
+  assert.ok(r.status < 300, JSON.stringify(r.body));
+  assert.equal(r.body.status, 'released');
+  assert.equal(r.body.decided_by, 'ops:Bisi');
+  assert.equal(ctx.db.one("SELECT COUNT(*) c FROM notifications WHERE user_id = ? AND title = 'Check passed'", a.userId).c, 1);
+  assert.notEqual(ctx.db.one('SELECT status FROM transfers WHERE id = ?', a.tr.id).status, 'in_review');
+  assert.equal((await dec(a.tr.hold.id, { decision: 'decline', agent: 'Tayo', note: 'changed my mind' })).body.error.code, 'hold_closed');
+  assert.ok(ctx.db.one("SELECT 1 FROM audit WHERE actor = 'ops:Bisi' AND action = 'hold.release' AND subject = ?", a.tr.hold.id));
+
+  const b = await heldCustomer('08022220011', '13345678901');
+  assert.equal((await dec(b.tr.hold.id, { decision: 'decline', agent: 'Bisi' })).body.error.code, 'invalid_note');
+  const d = await dec(b.tr.hold.id, { decision: 'decline', agent: 'Bisi', note: 'Customer says they did not send this' });
+  assert.equal(d.body.status, 'declined');
+  assert.equal(ctx.db.one('SELECT status FROM transfers WHERE id = ?', b.tr.id).status, 'reversed');
+  assert.equal((await api('POST', `/v1/ops/holds/${b.tr.hold.id}/decide`, { token: b.token, body: { decision: 'release', agent: 'me' } })).status, 401, 'customers cannot decide');
+});
