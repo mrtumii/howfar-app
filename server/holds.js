@@ -81,23 +81,8 @@ class Holds {
     if (h.status !== 'open') throw new MoneyError('hold_closed', 'This hold is already decided', 409);
     if (!REASONS[h.reason]?.self) throw new MoneyError('needs_person', 'A person needs to check this one. Nothing to do on your side.', 403);
     this.core.checkPin(user, pin);
-    const u = this.db.one('SELECT * FROM users WHERE id = ?', user.id);
-    if (!u.identity_hash) throw new MoneyError('no_identity', 'Your account has no BVN or NIN linked yet, so a person will check this one.', 403);
-    if (!['nin', 'bvn'].includes(type)) throw new MoneyError('invalid_type', 'Choose BVN or NIN');
-    const v = String(value || '').replace(/\D/g, '');
-    if (v.length !== 11) throw new MoneyError('invalid_identity', `${type.toUpperCase()} is 11 digits`);
-    if (!selfie_image) throw new MoneyError('invalid_selfie', 'Take a live selfie');
-    this.core.kycAttempt(user);
-    const fail = (reason, msg) => { this.core.audit(user.id, 'identity.verify', 'hold_release', { status: 'rejected', reason, hold: h.id }); throw new MoneyError('release_failed', msg, 403); };
-    if (require('node:crypto').createHash('sha256').update(type + '|' + v + '|' + this.ctx.config.identityPepper).digest('hex') !== u.identity_hash)
-      fail('identity_mismatch', 'That does not match the BVN or NIN on your account. A person will check the transfer instead.');
-    const live = await this.core.checkLiveness(user, selfie_image);
-    if (live.decision !== 'passed') fail('liveness_' + live.decision, 'We could not confirm a live selfie. Try again in good light, or wait for a person to check it.');
-    let r;
-    try { r = await this.ctx.providers.identity.identity({ type, value: v, selfie: true, selfie_image: String(selfie_image).replace(/^data:image\/\w+;base64,/, '') }); }
-    catch (e) { throw new MoneyError('identity_unavailable', 'Face check is unavailable right now. A person will check the transfer.', 503); }
-    if (r.status !== 'verified' || r.selfie_passed === false || (r.confidence != null && r.confidence < 80)) fail('face_mismatch', 'Your selfie did not match the photo on your ID. A person will check the transfer instead.');
-    this.core.audit(user.id, 'identity.verify', 'hold_release', { status: 'verified', hold: h.id, confidence: r.confidence ?? null, liveness: live.probability });
+    try { await this.core.faceMatchOwner(user, { type, value, selfie_image }, 'hold_release'); }
+    catch (e) { if (e.code === 'face_check_failed') throw new MoneyError('release_failed', e.message + ' A person will check the transfer instead.', 403); throw e; }
     this.core.audit(user.id, 'hold.self_release', h.id, {});
     if (h.scope === 'transfer') await this.ctx.payments.reviewDecision(h.ref_id, 'approve', 'self:' + user.id);
     return this.view(this.db.one('SELECT * FROM holds WHERE id = ?', h.id));

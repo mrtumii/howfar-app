@@ -41,7 +41,7 @@ async function withBusy(btn, fn) {
   if (btn.disabled) return;
   const label = [...btn.childNodes]; btn.disabled = true; btn.replaceChildren(h('span.spinner'));
   try { return await fn(); }
-  catch (e) { toast(e.message, true); throw e; }
+  catch (e) { toast(e.message, true); if (e.code === 'limit_new_phone' && S.user?.limits?.new_phone?.can_confirm !== false) setTimeout(() => openConfirmPhone(), 400); throw e; }
   finally { if (btn.isConnected) { btn.disabled = false; btn.replaceChildren(...label); } }
 }
 const quiet = (p) => p.catch(() => {});
@@ -132,7 +132,7 @@ function otpScreen() {
       token.set(r.token);
       await loadAll();
       if (!S.user.has_pin) { a.step = 'pin'; a.isNew = r.is_new; render(); }
-      else { go('home'); render(); }
+      else { go('home'); render(); if (r.new_phone?.can_confirm) setTimeout(() => openConfirmPhone(), 300); }
     } catch (e) { toast(e.message, true); boxes.forEach(b => (b.value = '')); boxes[0].focus(); }
   };
   for (let i = 0; i < 6; i++) boxes.push(h('input', { inputmode: 'numeric', maxlength: 1, autocomplete: i === 0 ? 'one-time-code' : 'off', 'aria-label': 'Digit ' + (i + 1),
@@ -189,7 +189,7 @@ function homeScreen() {
   return h('div.screen',
     h('div.topbar', h('div.avatar', initials(u.name)), h('div.grow', h('div.faint.small', 'Good to see you'), h('strong', u.name || '@' + u.handle)),
       h('button.iconbtn', { onclick: () => go('notifications'), 'aria-label': 'Notifications' }, icon('bell'), S.notif.unread ? h('span.dot') : null)),
-    hero, (S.holds || []).map(holdBanner), verify, tiles,
+    hero, newPhoneBanner(u.limits?.new_phone), (S.holds || []).map(holdBanner), verify, tiles,
     h('div.row.between', h('h3', 'Recent activity'), h('button.btn.small.ghost', { onclick: () => go('activity') }, 'See all')),
     activityList(S.activity.slice(0, 6)));
 }
@@ -234,6 +234,42 @@ function openRelease(hd) {
         toast('Thanks, it is you. Your transfer is on its way.'); await loadAll(); render();
       } catch (e) { toast(e.message, true); quiet(loadAll().then(render)); }
     } }, 'Check and release')]);
+}
+// ---------- new phone, same number (complaints.md #4) ----------
+function newPhoneBanner(np) {
+  if (!np) return null;
+  return h('button.banner.hold', { style: { marginTop: '12px', width: '100%', textAlign: 'left', color: 'inherit' }, onclick: () => (np.can_confirm ? openConfirmPhone() : window.HFApp.openHelp(null, 'login')) },
+    icon('shield'), h('div.grow', h('strong', 'New phone: up to ' + money(np.limit_ngn, 'NGN') + ' for now'),
+      h('div.muted.small', `${money(np.remaining_ngn, 'NGN')} left until ${decideTime(np.until)}. ` + (np.can_confirm ? "Confirm it's you with a selfie for your full limits now." : 'Full limits come back then. Questions? Tap to ask a person.'))), icon('chev'));
+}
+function openConfirmPhone() {
+  if (document.querySelector('.sheet')) return;             // never stack two sheets (double OTP submit, double tap)
+  const np = S.user?.limits?.new_phone;
+  const st = { type: 'nin', forgot: false };
+  const num = h('input.input', { inputmode: 'numeric', maxlength: 11, placeholder: '11 digits', autocomplete: 'off', 'aria-label': 'BVN or NIN', oninput: (e) => (st.value = e.target.value.replace(/\D/g, '')) });
+  const label = h('span', 'Take a live selfie');
+  const cam = h('input', { type: 'file', accept: 'image/*', capture: 'user', style: { display: 'none' }, onchange: (e) => { const f = e.target.files[0]; if (f) readImage(f, (d) => { st.selfie = d; label.textContent = 'Selfie added · retake'; }); } });
+  const pick = (t) => h('button.chip' + (st.type === t ? '.on' : ''), { onclick: (e) => { st.type = t; [...e.currentTarget.parentNode.children].forEach(c => c.classList.toggle('on', c === e.currentTarget)); } }, t.toUpperCase());
+  const forgot = h('label.row.small', { style: { gap: '8px', margin: '10px 0' } }, h('input', { type: 'checkbox', onchange: (e) => (st.forgot = e.target.checked) }), "I forgot my PIN: set a new one after the selfie");
+  sheet((close) => [
+    h('h2', "Confirm it's you"),
+    h('p.muted.small', `This is a new phone, so it can send up to ${money(np?.limit_ngn ?? 2_000_000, 'NGN')} for now. Confirm it's you for your full limits straight away. We match your selfie to the photo on the BVN or NIN on your account. Your old phone will be signed out and we text your number.`),
+    h('div.row', { style: { gap: '8px', margin: '10px 0' } }, pick('nin'), pick('bvn')),
+    h('label.field', h('span', 'Number'), num), cam,
+    h('button.btn.ghost', { onclick: () => cam.click() }, icon('user', 18), label), forgot,
+    h('p.faint.small', 'We never store your BVN, NIN or selfie, only the result.'),
+    h('button.btn', { style: { marginTop: '8px' }, onclick: async () => {
+      if (String(st.value || '').length !== 11) return toast('Enter all 11 digits', true);
+      if (!st.selfie) return toast('Take a selfie first', true);
+      close();
+      const body = { type: st.type, value: st.value, selfie_image: st.selfie };
+      if (st.forgot) { const a = await askPin('New PIN'); if (!a) return; const b = await askPin('Enter it again'); if (!b) return; if (a !== b) return toast('The PINs did not match. Try again.', true); body.new_pin = a; }
+      else { const pin = await askPin("Confirm it's you", 'Enter your PIN to finish'); if (!pin) return; body.pin = pin; }
+      try {
+        const r = await api('POST', '/v1/identity/new-phone', body);
+        toast(`Done. Full limits are back${r.pin_reset ? ' and your new PIN is set' : ''}.${r.signed_out ? ' Your old phone was signed out.' : ''}`); await loadAll(); render();
+      } catch (e) { toast(e.message, true); }
+    } }, 'Check and confirm')]);
 }
 function tile(ic, title, sub, onclick) { return h('button.tile', { onclick }, h('div.ic', icon(ic)), h('div', h('strong', title), h('div.faint.small', sub))); }
 function activityList(rows) {

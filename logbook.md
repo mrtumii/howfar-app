@@ -11,3 +11,4 @@ One line per agent run: date, agent, what shipped or broke, one lesson.
 - 2026-12-19 builder+tester: staff screen at /staff/ for replying to help requests. Lesson: check every el() call passes attrs first.
 - 2026-12-19 builder+tester: complaint 3: visible holds (amount, plain reason, next step, decide-by time), self-release with NIN/BVN + live selfie, escalation without auto-release, neutral reason for compliance hits. Lesson: say why, but never which compliance rule fired.
 - 2026-12-19 builder+tester: held money tab on /staff/: queue by deadline, risk reasons, two-step release/decline signed by name, customer told either way. Lesson: a hold the customer can see is only half; staff need the same view to decide in time.
+- 2026-12-19 builder+tester: complaint 4: new phone works at once up to ₦20,000, selfie gives full limits + signs old phone out + SMS, forgot-PIN reset by selfie. Lesson: a small stated limit beats both a lockout and an open door.

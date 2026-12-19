@@ -36,10 +36,11 @@ class Risk {
     }
     // Device signals: money leaving soon after a new phone appears is the classic account-takeover pattern,
     // and one phone behind many accounts is the classic mule pattern.
-    const dev = this.db.one('SELECT device_hash, first_seen FROM devices WHERE user_id = ? AND revoked_at IS NULL ORDER BY last_seen DESC LIMIT 1', userId);
+    const dev = this.db.one('SELECT device_hash, first_seen, new_phone_until FROM devices WHERE user_id = ? AND revoked_at IS NULL ORDER BY last_seen DESC LIMIT 1', userId);
     if (dev) {
       const count = this.db.one('SELECT COUNT(*) c FROM devices WHERE user_id = ?', userId).c;
-      if (count > 1 && dev.first_seen > dayAgo) add(amountUsd > 200 ? 30 : 15, 'new_device');
+      // new_phone_until = 0: the account's first phone, or a new phone the owner confirmed with a selfie. Not "new" any more.
+      if (count > 1 && dev.first_seen > dayAgo && dev.new_phone_until !== 0) add(amountUsd > 200 ? 30 : 15, 'new_device');
       const shared = this.db.one('SELECT COUNT(DISTINCT user_id) c FROM devices WHERE device_hash = ?', dev.device_hash).c;
       if (shared >= 4) add(40, 'device_shared_by_many_accounts');
       else if (shared >= 2) add(15, 'device_shared');
