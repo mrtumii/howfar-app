@@ -398,16 +398,19 @@ function transferScreen(trId) {
   const paint = (t) => {
     const terminal = ['settled', 'reversed'].includes(t.status);
     const steps = [...t.timeline];
-    if (!terminal) steps.push({ status: 'pending', note: t.status === 'in_review' ? 'Compliance check in progress' : `Arriving ${eta(t.eta_seconds).toLowerCase()}` });
+    const late = t.status === 'processing' && t.resolve_by;
+    if (!terminal) steps.push({ status: 'pending', note: t.status === 'in_review' ? 'Compliance check in progress' : late ? "Waiting for the receiving bank's answer" : `Arriving ${eta(t.eta_seconds).toLowerCase()}` });
     box.replaceChildren(
-      h('div.card', { style: { textAlign: 'center' } }, h('div.muted.small', t.status === 'settled' ? 'Delivered' : t.status === 'reversed' ? 'Returned to you' : 'On its way'),
+      h('div.card', { style: { textAlign: 'center' } }, h('div.muted.small', t.status === 'settled' ? 'Delivered' : t.status === 'reversed' ? 'Returned to you' : late ? 'Waiting for the bank' : 'On its way'),
         h('div', { style: { fontSize: '30px', fontWeight: 650, margin: '4px 0' } }, money(t.receive_amount, t.dest_currency)),
-        h('div.muted', `to ${t.beneficiary.name}`), h('div', { style: { marginTop: '8px' } }, statusBadge(t.status))),
+        h('div.muted', `to ${t.beneficiary.name}`), h('div', { style: { marginTop: '8px' } }, statusBadge(t.status)),
+        t.status_message ? h('p.small', { style: { margin: '10px 0 0' } }, t.status_message) : null),
       h('h3', 'Tracking'), h('div.card', h('div.timeline', steps.map(s => h('div.ev.' + s.status, h('strong', { style: { textTransform: 'capitalize' } }, s.status.replace('_', ' ')), h('div.muted.small', s.note), s.at ? h('div.faint.small', new Date(s.at).toLocaleString()) : null)))),
       h('h3', 'Details'), h('div.card', kv('Route', t.rail_name), kv('You sent', money(t.send_amount, t.source_currency)), kv('Fee', money(t.fee, t.source_currency)),
         t.source_currency !== t.dest_currency ? kv('Rate', rateText(t.source_currency, t.dest_currency, t.fx_rate)) : null, kv('Total debit', money(t.total_debit, t.source_currency)),
+        t.session_id ? h('div.kv', h('span', 'Session ID'), h('button', { style: { background: 'none', border: 0, padding: 0, textAlign: 'right' }, onclick: () => copy(t.session_id, 'Session ID copied') }, h('span.row', { style: { gap: '6px' } }, t.session_id, icon('copy', 14)))) : null,
         t.tracking_ref ? kv('Tracking ref', t.tracking_ref) : null, kv('Reference', t.id), t.failure_reason ? kv('Reason', t.failure_reason, 'bad') : null),
-      h('button.btn.ghost', { onclick: () => copy(`Howfar transfer ${t.id}\n${money(t.receive_amount, t.dest_currency)} to ${t.beneficiary.name}\nStatus: ${t.status}\nRef: ${t.tracking_ref || t.id}`, 'Receipt copied') }, icon('copy', 18), 'Share receipt'));
+      h('button.btn.ghost', { onclick: () => copy(`Howfar transfer ${t.id}\n${money(t.receive_amount, t.dest_currency)} to ${t.beneficiary.name}\nStatus: ${t.status}${t.session_id ? `\nSession ID: ${t.session_id}` : ''}\nRef: ${t.tracking_ref || t.id}`, 'Receipt copied') }, icon('copy', 18), 'Share receipt'));
     return terminal;
   };
   const load = async () => { try { const t = await api('GET', '/v1/transfers/' + trId); if (paint(t)) { clearTimers(); quiet(refreshLight()); } } catch (e) { box.replaceChildren(h('div.empty', e.message)); clearTimers(); } };

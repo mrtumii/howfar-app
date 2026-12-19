@@ -128,7 +128,7 @@ class PaystackProvider {
     try { r = await this.api('GET', `/transfer/verify/${encodeURIComponent(tr.provider_ref || String(tr.id).toLowerCase())}`); }
     catch (e) { if (e.status === 404) return { status: 'processing' }; throw e; }
     const s = String(r.data?.status || '').toLowerCase();
-    if (s === 'success') return { status: 'settled' };
+    if (s === 'success') return { status: 'settled', session_id: r.data?.session?.id || null };
     if (s === 'failed' || s === 'reversed' || s === 'abandoned' || s === 'rejected') return { status: 'failed', reason: r.data?.failures || r.data?.reason_failed || `Transfer ${s} at Paystack` };
     return { status: 'processing' };
   }

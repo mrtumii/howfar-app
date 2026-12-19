@@ -47,6 +47,8 @@ function loadConfig(env = process.env) {
     identityPepper: env.IDENTITY_HASH_PEPPER || 'sandbox-pepper-not-secret',
     opsToken: env.OPS_TOKEN || crypto.randomBytes(18).toString('base64url'),
     settlementDelayMs: Number(env.SETTLEMENT_DELAY_MS ?? 30_000),
+    transferDelayAfterMs: Number(env.TRANSFER_DELAY_AFTER_MS ?? 15 * 60_000),
+    transferResolveWithinMs: Number(env.TRANSFER_RESOLVE_WITHIN_MS ?? 24 * 3600_000),
     allowLocalWebhooks: env.ALLOW_LOCAL_WEBHOOKS === '1',
     seed: env.SEED !== '0',
     // Production never answers browsers from other sites unless CORS_ORIGINS names them.
@@ -276,6 +278,7 @@ function buildRoutes(ctx) {
     route('GET', '/v1/ops/agents', 'ops', () => ({ data: ctx.products.pendingAgents() })),
     route('POST', '/v1/ops/agents/{id}', 'ops', (req, p) => ctx.products.approveAgent(p.id, req.body.decision === 'approve' ? 'approve' : 'reject')),
     route('GET', '/v1/ops/readiness', 'ops', () => ({ stage: ctx.config.stage, features: ctx.config.features, licence_gaps: ctx.config.licenceGaps, providers: Object.fromEntries(['payments', 'funding', 'bills', 'identity', 'bureau', 'directDebit'].map(k => [k, ctx.providers[k].name])) })),
+    route('GET', '/v1/ops/stuck-transfers', 'ops', () => ({ data: pay.stuckTransfers() })),
     route('GET', '/v1/ops/reviews', 'ops', () => ({ data: db.all("SELECT * FROM transfers WHERE status = 'in_review' ORDER BY created_at").map(t => ({ ...pay.presentTransfer(t), risk_score: t.risk_score, risk_reasons: JSON.parse(t.risk_reasons || '[]') })) })),
     route('POST', '/v1/ops/reviews/{id}', 'ops', async (req, p) => pay.reviewDecision(p.id, req.body.decision === 'approve' ? 'approve' : 'reject')),
     route('GET', '/v1/ops/reconcile', 'ops', () => ({

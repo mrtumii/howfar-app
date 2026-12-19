@@ -88,7 +88,7 @@ test('Paystack: payouts create a recipient then a transfer with a valid referenc
     'GET /bank/resolve': [200, { status: true, data: { account_number: '0001234567', account_name: 'ADA OBI', bank_id: 9 } }],
     'POST /transferrecipient': [201, { status: true, data: { recipient_code: 'RCP_t0ya41mp35flk40', type: 'nuban', active: true } }],
     'POST /transfer': () => [200, { status: true, message: 'Transfer has been queued', data: { transfer_code: 'TRF_1ptvuv321ahaa7q', reference: 'tr_m4abc1d2e3f4a5b6c7', status: tstatus, amount: 25_000_00, currency: 'NGN' } }],
-    'GET /transfer/verify/*': () => [200, { status: true, data: { status: vstatus, reference: 'tr_m4abc1d2e3f4a5b6c7', failures: vstatus === 'failed' ? 'Account resolve failed' : null } }]
+    'GET /transfer/verify/*': () => [200, { status: true, data: { status: vstatus, reference: 'tr_m4abc1d2e3f4a5b6c7', session: { provider: 'nip', id: vstatus === 'success' ? '100004261219012345678901234567' : null }, failures: vstatus === 'failed' ? 'Account resolve failed' : null } }]
   });
   const p = new PaystackProvider({ env, fetchImpl: f });
   assert.deepEqual(await p.nameEnquiry('NIP', { account_number: '0001234567', bank_code: '058' }), { account_name: 'ADA OBI', match: 'bank' });
@@ -97,7 +97,7 @@ test('Paystack: payouts create a recipient then a transfer with a valid referenc
   assert.deepEqual(f.calls[1].body, { type: 'nuban', name: 'Ada Obi', account_number: '0001234567', bank_code: '058', currency: 'NGN', metadata: { howfar_transfer: 'tr_m4abc1d2e3f4a5b6c7' } });
   assert.deepEqual(f.calls[2].body, { source: 'balance', amount: 25_000_00, recipient: 'RCP_t0ya41mp35flk40', reference: 'tr_m4abc1d2e3f4a5b6c7', currency: 'NGN', reason: 'Howfar transfer' });
   assert.equal(out.provider_ref, 'tr_m4abc1d2e3f4a5b6c7');
-  assert.deepEqual(await p.verifyPayout({ provider_ref: out.provider_ref }), { status: 'settled' });
+  assert.deepEqual(await p.verifyPayout({ provider_ref: out.provider_ref }), { status: 'settled', session_id: '100004261219012345678901234567' });
   vstatus = 'failed'; assert.deepEqual(await p.verifyPayout({ provider_ref: out.provider_ref }), { status: 'failed', reason: 'Account resolve failed' });
   vstatus = 'reversed'; assert.equal((await p.verifyPayout({ provider_ref: out.provider_ref })).status, 'failed');
   vstatus = 'pending'; assert.equal((await p.verifyPayout({ provider_ref: out.provider_ref })).status, 'processing');

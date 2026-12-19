@@ -6,6 +6,9 @@ const { MoneyError, CURRENCIES, assertCurrency, assertAmount, factor, convertMin
 const { RAILS, eligibleRails, validateBeneficiary, railFee } = require('./rails');
 const { FX } = require('./fx');
 
+// Users read times in Nigerian time, e.g. "19 Dec 2026, 14:05 WAT".
+const lagosTime = ms => new Date(ms).toLocaleString('en-GB', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) + ' WAT';
+
 const FUND_METHODS = {
   bank_transfer: { name: 'Bank transfer', bps: 0, cap: null, eta: 3 },
   enaira: { name: 'eNaira wallet', bps: 0, cap: null, eta: 2 },
@@ -335,7 +338,7 @@ class Payments {
       const timeline = JSON.parse(tr.timeline || '[]');
       timeline.push({ status: 'processing', at: now(), note: `Sent on ${RAILS[tr.rail].name}` });
       this.db.run("UPDATE transfers SET status = 'processing', provider_ref = ?, provider_state = ?, settle_at = ?, timeline = ?, updated_at = ? WHERE id = ?",
-        p.provider_ref, JSON.stringify(p.state || {}), now() + this.provider.delayFor(RAILS[tr.rail].eta), JSON.stringify(timeline), now(), tr.id);
+        p.provider_ref, JSON.stringify({ ...(p.state || {}), dispatched_at: now() }), now() + this.provider.delayFor(RAILS[tr.rail].eta), JSON.stringify(timeline), now(), tr.id);
     } catch (e) {
       const attempts = (state.attempts || 0) + 1;
       if (e.retryable && attempts < 6) {
@@ -352,7 +355,7 @@ class Payments {
   async processTransfer(tr) {
     const p = JSON.parse(tr.provider_state || '{}');
     const v = await this.provider.verifyPayout(tr, p);
-    if (v.status === 'processing') { this.db.run('UPDATE transfers SET settle_at = ? WHERE id = ?', now() + this.provider.pollAfterMs(), tr.id); return; }
+    if (v.status === 'processing') { this.noteDelay(tr, p); this.db.run('UPDATE transfers SET settle_at = ? WHERE id = ?', now() + this.provider.pollAfterMs(), tr.id); return; }
     const fresh = this.db.one('SELECT status FROM transfers WHERE id = ?', tr.id);
     if (fresh.status !== 'processing') return;
     const timeline = JSON.parse(tr.timeline || '[]');
@@ -362,14 +365,46 @@ class Payments {
           { account: this.ledger.sys('in_flight', tr.dest_ccy), dir: 'D', amount: tr.receive_amount, currency: tr.dest_ccy },
           { account: this.ledger.sys('settlement:' + tr.rail, tr.dest_ccy), dir: 'C', amount: tr.receive_amount, currency: tr.dest_ccy }
         ] });
-        timeline.push({ status: 'settled', at: now(), note: `Credited to ${JSON.parse(tr.beneficiary).name}` });
-        this.db.run("UPDATE transfers SET status = 'settled', timeline = ?, updated_at = ? WHERE id = ?", JSON.stringify(timeline), now(), tr.id);
+        const sessionId = v.session_id || null;
+        timeline.push({ status: 'settled', at: now(), note: `Credited to ${JSON.parse(tr.beneficiary).name}` + (sessionId ? `. Session ID ${sessionId}` : '') });
+        this.db.run("UPDATE transfers SET status = 'settled', provider_state = ?, timeline = ?, updated_at = ? WHERE id = ?", JSON.stringify({ ...p, session_id: sessionId }), JSON.stringify(timeline), now(), tr.id);
         this.db.run("UPDATE transactions SET status = 'SETTLED' WHERE id = ?", tr.txn_id);
         this.core.notify(tr.user_id, 'transfer', 'Transfer delivered', `${format(tr.receive_amount, tr.dest_ccy)} reached ${JSON.parse(tr.beneficiary).name}`, tr.id);
       } else {
         this.reverseTransfer(tr, v.reason || 'Payout failed at the receiving bank', timeline);
       }
     });
+  }
+  // complaints.md #2: never leave a debited transfer on a silent "pending". We do NOT auto-reverse an unconfirmed
+  // payout (the bank may have paid it, and reversing would pay twice). Instead the user is told, once, that the bank
+  // is late and by when Howfar will confirm delivery or return the money; past that time ops must requery it.
+  delayWindows() {
+    const c = this.ctx.config || {};
+    return { delayAfter: c.transferDelayAfterMs ?? 15 * 60_000, resolveWithin: c.transferResolveWithinMs ?? 24 * 3600_000 };
+  }
+  noteDelay(tr, p) {
+    const since = p.dispatched_at || tr.updated_at || tr.created_at;
+    const { delayAfter, resolveWithin } = this.delayWindows();
+    const t = now();
+    const timeline = JSON.parse(tr.timeline || '[]');
+    let changed = false;
+    if (!p.delayed_at && t - since >= delayAfter) {
+      p.delayed_at = t; p.resolve_by = since + resolveWithin;
+      timeline.push({ status: 'delayed', at: t, note: `The receiving bank has not confirmed yet. Your money is safe. We will confirm delivery or return ${format(tr.send_amount + tr.fee, tr.source_ccy)} by ${lagosTime(p.resolve_by)}` });
+      this.core.notify(tr.user_id, 'transfer_delayed', 'Transfer taking longer', `The receiving bank has not confirmed your ${format(tr.receive_amount, tr.dest_ccy)} transfer yet. We will confirm delivery or return your money.`, tr.id);
+      changed = true;
+    }
+    if (p.delayed_at && !p.escalated_at && t >= (p.resolve_by || since + resolveWithin)) {
+      p.escalated_at = t;
+      timeline.push({ status: 'escalated', at: t, note: 'Our team is now chasing the receiving bank directly. You will hear from us within 1 working day.' });
+      this.ctx.log('transfer stuck past resolve_by', tr.id);
+      changed = true;
+    }
+    if (changed) this.db.run('UPDATE transfers SET provider_state = ?, timeline = ?, updated_at = ? WHERE id = ?', JSON.stringify(p), JSON.stringify(timeline), t, tr.id);
+  }
+  stuckTransfers() {
+    return this.db.all("SELECT * FROM transfers WHERE status = 'processing' AND json_extract(provider_state, '$.delayed_at') IS NOT NULL ORDER BY created_at")
+      .map(t => ({ ...this.presentTransfer(t), delayed_at: new Date(JSON.parse(t.provider_state).delayed_at).toISOString(), escalated: !!JSON.parse(t.provider_state).escalated_at }));
   }
   reverseTransfer(tr, reason, timeline = JSON.parse(tr.timeline || '[]')) {
     const entries = [
@@ -409,13 +444,28 @@ class Payments {
     if (!tr) throw new MoneyError('not_found', 'Transfer not found', 404);
     return this.presentTransfer(tr);
   }
+  // One plain sentence for the user about where their money is, and when the answer is due.
+  statusMessage(t, st) {
+    const total = format(t.send_amount + t.fee, t.source_ccy), name = JSON.parse(t.beneficiary || '{}').name || 'the recipient';
+    switch (t.status) {
+      case 'settled': return st.session_id ? `Delivered to ${name}. Give them session ID ${st.session_id} if their bank asks.` : `Delivered to ${name}.`;
+      case 'reversed': return `Not delivered. ${total} is back in your wallet.`;
+      case 'in_review': return 'Held for a quick compliance check. Your money has not left Howfar.';
+      case 'processing': return st.escalated_at ? 'Our team is chasing the receiving bank. Your money is safe and you will hear from us within 1 working day.'
+        : st.delayed_at ? `The receiving bank is slow to confirm. We will confirm delivery or return ${total} by ${lagosTime(st.resolve_by)}.`
+        : `On its way to ${name}.`;
+      default: return `On its way to ${name}.`;
+    }
+  }
   presentTransfer(t) {
     const ben = JSON.parse(t.beneficiary || '{}'); delete ben.key;
+    const st = JSON.parse(t.provider_state || '{}');
     return {
       id: t.id, kind: t.kind, rail: t.rail, rail_name: RAILS[t.rail]?.name, status: t.status, source_currency: t.source_ccy, dest_currency: t.dest_ccy,
       send_amount: t.send_amount, fee: t.fee, total_debit: t.send_amount + t.fee, receive_amount: t.receive_amount, fx_rate: t.fx_rate, beneficiary: ben, note: t.note,
       eta_seconds: t.eta_seconds, failure_reason: t.failure_reason, timeline: JSON.parse(t.timeline || '[]').map(x => ({ ...x, at: new Date(x.at).toISOString() })),
-      tracking_ref: t.provider_ref, created_at: new Date(t.created_at).toISOString()
+      tracking_ref: t.provider_ref, session_id: st.session_id || null, status_message: this.statusMessage(t, st),
+      resolve_by: st.resolve_by ? new Date(st.resolve_by).toISOString() : null, created_at: new Date(t.created_at).toISOString()
     };
   }
 

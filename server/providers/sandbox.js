@@ -86,12 +86,18 @@ class SandboxProvider {
   async payout({ rail, amount, currency, details }) {
     this.calls.push(['payout', rail, amount, currency]);
     const ident = String(details.account_number || details.iban || details.msisdn || details.email || details.vpa || details.wallet_id || '');
-    const reason = /0000$/.test(ident.replace(/\s/g, '')) ? 'Beneficiary account closed' : (amount === 13 * factor(currency) + 13 ? 'Held by correspondent bank compliance' : null);
-    return { provider_ref: this.ref(rail), status: 'processing', state: { outcome: reason ? 'failed' : 'settled', reason } };
+    const clean = ident.replace(/\s/g, '');
+    const reason = /0000$/.test(clean) ? 'Beneficiary account closed' : (amount === 13 * factor(currency) + 13 ? 'Held by correspondent bank compliance' : null);
+    // Account numbers ending 9999 never get a final answer from the "bank": used to test delayed-transfer handling.
+    const outcome = /9999$/.test(clean) ? 'stuck' : reason ? 'failed' : 'settled';
+    return { provider_ref: this.ref(rail), status: 'processing', state: { outcome, reason } };
   }
   async verifyPayout(tr, state) {
     if (tr.settle_at && tr.settle_at > Date.now()) return { status: 'processing' };
-    return state?.outcome === 'failed' ? { status: 'failed', reason: state.reason } : { status: 'settled' };
+    if (state?.outcome === 'stuck') return { status: 'processing' };
+    if (state?.outcome === 'failed') return { status: 'failed', reason: state.reason };
+    // NIP gives every interbank transfer a 30-digit session ID the receiving bank can trace.
+    return { status: 'settled', session_id: tr.rail === 'NIP' ? '090999' + String(Date.now()).slice(-12).padStart(12, '0') + crypto.randomInt(1e11, 1e12) : null };
   }
   chargeCard({ number }) {
     const n = String(number || '').replace(/\s/g, '');
