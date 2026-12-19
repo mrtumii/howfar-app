@@ -61,7 +61,7 @@ function kv(k, v, cls) { return h('div.kv', h('span', k), h('span' + (cls ? '.' 
 function initials(name) { return String(name || '?').split(/\s+/).map(s => s[0]).slice(0, 2).join('').toUpperCase(); }
 function wallet(ccy) { return S.wallets.find(w => w.currency === ccy); }
 function statusBadge(st) {
-  const map = { settled: 'good', succeeded: 'good', processing: 'warn', in_review: 'warn', pending: 'warn', requires_capture: 'warn', requires_payment_method: '', reversed: 'bad', failed: 'bad', canceled: 'bad' };
+  const map = { settled: 'good', succeeded: 'good', processing: 'warn', in_review: 'warn', pending: 'warn', requires_capture: 'warn', requires_payment_method: '', reversed: 'bad', failed: 'bad', canceled: 'bad', open: 'warn', overdue: 'bad', replied: 'good', resolved: 'good' };
   return h('span.badge' + (map[st] ? '.' + map[st] : ''), String(st).replace(/_/g, ' '));
 }
 
@@ -410,6 +410,7 @@ function transferScreen(trId) {
         t.source_currency !== t.dest_currency ? kv('Rate', rateText(t.source_currency, t.dest_currency, t.fx_rate)) : null, kv('Total debit', money(t.total_debit, t.source_currency)),
         t.session_id ? h('div.kv', h('span', 'Session ID'), h('button', { style: { background: 'none', border: 0, padding: 0, textAlign: 'right' }, onclick: () => copy(t.session_id, 'Session ID copied') }, h('span.row', { style: { gap: '6px' } }, t.session_id, icon('copy', 14)))) : null,
         t.tracking_ref ? kv('Tracking ref', t.tracking_ref) : null, kv('Reference', t.id), t.failure_reason ? kv('Reason', t.failure_reason, 'bad') : null),
+      h('button.btn.ghost', { style: { marginBottom: '10px' }, onclick: () => window.HFApp.openHelp({ kind: 'transfer', id: t.id, label: `your ${money(t.receive_amount, t.dest_currency)} transfer to ${t.beneficiary.name}` }) }, icon('sparkle', 18), 'Get help with this transfer'),
       h('button.btn.ghost', { onclick: () => copy(`Howfar transfer ${t.id}\n${money(t.receive_amount, t.dest_currency)} to ${t.beneficiary.name}\nStatus: ${t.status}${t.session_id ? `\nSession ID: ${t.session_id}` : ''}\nRef: ${t.tracking_ref || t.id}`, 'Receipt copied') }, icon('copy', 18), 'Share receipt'));
     return terminal;
   };
@@ -589,6 +590,7 @@ function profileScreen() {
     h('h3', 'Howtag'), h('div.card', h('div.row', handle, h('button.btn.small', { onclick: (e) => withBusy(e.currentTarget, async () => { await api('PATCH', '/v1/me', { handle: handle.value }); await loadAll(); toast('Howtag updated'); render(); }) }, 'Save'))),
     h('h3', 'Money in and auto-pay'), h('div.list', h('button.item', { onclick: () => go('autopay') }, h('div.avatar', icon('bank', 18)), h('div.grow', h('strong', 'Account number, cards and direct debit'), h('div.faint.small', 'Fund by bank transfer, manage saved cards and auto-pay consent')), icon('chev', 18))),
     S.meta?.licence_line ? h('p.faint.small', { style: { margin: '10px 2px' } }, S.meta.licence_line) : null,
+    h('h3', 'Help'), h('div.list', h('button.item', { onclick: () => window.HFApp.openHelp(null) }, h('div.avatar', icon('sparkle', 18)), h('div.grow', h('strong', 'Help and support'), h('div.faint.small', 'A person replies, with a promised time')), icon('chev', 18))),
     h('h3', 'Security'), h('div.list',
       h('button.item', { onclick: async () => { const cur = await askPin('Current PIN'); if (!cur) return; const p1 = await askPin('New PIN'); if (!p1) return; try { await api('POST', '/v1/me/pin', { pin: p1, current_pin: cur }); toast('PIN changed'); } catch (e) { toast(e.message, true); } } }, h('div.avatar', icon('key', 18)), h('div.grow', h('strong', 'Change PIN'), h('div.faint.small', 'Locks for 15 minutes after 5 wrong tries')), icon('chev', 18)),
       h('button.item', { onclick: () => { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'light' ? 'dark' : 'light'; try { localStorage.setItem('hf_theme', r.dataset.theme); } catch {} } }, h('div.avatar', icon('sparkle', 18)), h('div.grow', h('strong', 'Light / dark theme')), icon('chev', 18)),

@@ -10,6 +10,7 @@ const { Risk } = require('./risk');
 const { Core, TIERS, sha256 } = require('./core');
 const { Payments, FUND_METHODS } = require('./payments');
 const { Gateway } = require('./gateway');
+const { Support } = require('./support');
 const { Products } = require('./products');
 const { Collections } = require('./collections');
 const { RAILS, validateBeneficiary } = require('./rails');
@@ -48,6 +49,8 @@ function loadConfig(env = process.env) {
     opsToken: env.OPS_TOKEN || crypto.randomBytes(18).toString('base64url'),
     settlementDelayMs: Number(env.SETTLEMENT_DELAY_MS ?? 30_000),
     transferDelayAfterMs: Number(env.TRANSFER_DELAY_AFTER_MS ?? 15 * 60_000),
+    supportReplyMoneyMs: Number(env.SUPPORT_REPLY_MONEY_MIN ?? 120) * 60_000,
+    supportReplyOtherMs: Number(env.SUPPORT_REPLY_OTHER_MIN ?? 480) * 60_000,
     billDelayAfterMs: Number(env.BILL_DELAY_AFTER_MS ?? 10 * 60_000),
     transferResolveWithinMs: Number(env.TRANSFER_RESOLVE_WITHIN_MS ?? 24 * 3600_000),
     allowLocalWebhooks: env.ALLOW_LOCAL_WEBHOOKS === '1',
@@ -79,6 +82,7 @@ function createContext({ config = loadConfig(), env = process.env, dbFile, provi
   ctx.gateway = new Gateway(ctx);
   ctx.collections = new Collections(ctx);
   ctx.products = new Products(ctx);
+  ctx.support = new Support(ctx);
   ctx.payments.collections = ctx.collections;
   ctx.payments.gateway = ctx.gateway;
   ctx.payments.products = ctx.products;
@@ -238,6 +242,12 @@ function buildRoutes(ctx) {
     route('POST', '/v1/ajo', 'user', (req) => ctx.products.createCircle(req.user, req.body)),
     route('POST', '/v1/ajo/join', 'user', (req) => ctx.products.joinCircle(req.user, req.body)),
     route('POST', '/v1/ajo/{id}/contribute', 'user', (req, p) => ctx.products.contribute(req.user, p.id, pin(req))),
+    // support (complaints.md #1)
+    route('GET', '/v1/support/topics', 'user', () => ({ data: ctx.support.topics() })),
+    route('GET', '/v1/support/cases', 'user', (req) => ({ data: ctx.support.list(req.user) })),
+    route('POST', '/v1/support/cases', 'user', (req) => ctx.support.open(req.user, req.body || {})),
+    route('GET', '/v1/support/cases/{id}', 'user', (req, p) => ctx.support.view(ctx.support.mine(req.user, p.id))),
+    route('POST', '/v1/support/cases/{id}/messages', 'user', (req, p) => ctx.support.reply(req.user, p.id, req.body?.message)),
     // bills
     route('GET', '/v1/bills/{category}/items', 'user', async (req, p) => ({ data: await ctx.products.billCatalog(p.category) })),
     route('POST', '/v1/bills/{category}/validate', 'user', (req, p) => ctx.products.validateBill(p.category, req.body)),
@@ -280,6 +290,8 @@ function buildRoutes(ctx) {
     route('POST', '/v1/ops/agents/{id}', 'ops', (req, p) => ctx.products.approveAgent(p.id, req.body.decision === 'approve' ? 'approve' : 'reject')),
     route('GET', '/v1/ops/readiness', 'ops', () => ({ stage: ctx.config.stage, features: ctx.config.features, licence_gaps: ctx.config.licenceGaps, providers: Object.fromEntries(['payments', 'funding', 'bills', 'identity', 'bureau', 'directDebit'].map(k => [k, ctx.providers[k].name])) })),
     route('GET', '/v1/ops/stuck-transfers', 'ops', () => ({ data: pay.stuckTransfers() })),
+    route('GET', '/v1/ops/support', 'ops', (req) => ({ data: ctx.support.queue({ status: req.query?.status }), stats: ctx.support.stats() })),
+    route('POST', '/v1/ops/support/{id}/reply', 'ops', (req, p) => ctx.support.agentReply(p.id, req.body || {})),
     route('GET', '/v1/ops/stuck-bills', 'ops', () => ({ data: ctx.products.stuckBills() })),
     route('GET', '/v1/ops/reviews', 'ops', () => ({ data: db.all("SELECT * FROM transfers WHERE status = 'in_review' ORDER BY created_at").map(t => ({ ...pay.presentTransfer(t), risk_score: t.risk_score, risk_reasons: JSON.parse(t.risk_reasons || '[]') })) })),
     route('POST', '/v1/ops/reviews/{id}', 'ops', async (req, p) => pay.reviewDecision(p.id, req.body.decision === 'approve' ? 'approve' : 'reject')),

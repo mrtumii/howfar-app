@@ -568,6 +568,7 @@ class Payments {
       }
       if (this.products) await this.products.tick();
       if (this.gateway) await this.gateway.tick();
+      if (this.ctx.support) this.ctx.support.tick();
     } finally { this._ticking = false; }
   }
 }
