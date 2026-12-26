@@ -56,6 +56,8 @@ class SandboxProvider {
     this.calls.push(['fund', method, amount, currency]);
     return { provider_ref: this.ref('CHG'), status: 'pending' };
   }
+  async refund() { return { status: 'processed' }; }
+  async verifyRefund() { return { status: 'processed' }; }
   async verifyCharge(chg) {
     if (chg.method === 'card_token' && this.declineTokens.has(chg.provider_ref)) return { status: 'failed' };
     return { status: 'successful', amount: chg.amount, currency: chg.currency, card: chg.method === 'card' ? { token: 'flw-t1nf-' + crypto.randomBytes(6).toString('hex'), last4: '4242', brand: 'visa', expiry: '09/30' } : null };

@@ -63,14 +63,15 @@ class PaystackProvider {
 
   // ---------- collections ----------
   // POST /transaction/initialize returns authorization_url (hosted checkout) and access_code (mobile SDK / Popup).
-  async fund({ ref, method, amount, currency, customer }) {
+  async fund({ ref, method, amount, currency, customer, order }) {
+    const back = `${this.publicUrl}/return.html?ref=${encodeURIComponent(ref)}${order ? '&order=' + encodeURIComponent(order) : ''}`;
     if (!CURRENCIES.includes(currency)) throw unsupported(`${currency} top-ups are not available with this payment provider yet`);
     if (method === 'enaira') throw unsupported('eNaira is not available with this payment provider. Choose card, bank transfer or USSD.');
     const r = await this.api('POST', '/transaction/initialize', {
       email: this.email(customer), amount: String(amount), currency, reference: ref,
       channels: CHANNELS[method] || undefined,
-      callback_url: `${this.publicUrl}/return.html?ref=${encodeURIComponent(ref)}`,
-      metadata: { howfar_charge: ref, user_id: customer.id, cancel_action: `${this.publicUrl}/return.html?ref=${encodeURIComponent(ref)}&cancelled=1` }
+      callback_url: back,
+      metadata: { howfar_charge: ref, user_id: customer.id, cancel_action: back + '&cancelled=1' }
     });
     const d = r.data || {};
     if (!d.authorization_url || !d.access_code) throw new ProviderError('paystack', r.message || 'Checkout was not created', { retryable: false });
@@ -92,6 +93,20 @@ class PaystackProvider {
       ? { token: a.authorization_code, last4: a.last4, brand: String(a.card_type || a.brand || 'card').trim().toLowerCase(), expiry: a.exp_month && a.exp_year ? `${a.exp_month}/${String(a.exp_year).slice(-2)}` : null, email: d.customer?.email || null }
       : null;
     return { status, amount: Number(d.amount ?? 0), currency: d.currency, provider_id: d.id != null ? String(d.id) : null, channel: d.channel, card };
+  }
+
+  // ---------- refunds: back to the card or bank the customer paid from ----------
+  // `reference` is ours and fixed per order, so asking twice cannot refund twice: Paystack answers 409 and we read the first one.
+  async refund({ reference, chargeRef, amount }) {
+    let r;
+    try { r = await this.api('POST', '/refund', { transaction: chargeRef, amount, reference }); }
+    catch (e) { if (e.status === 409) return this.verifyRefund(reference); throw e; }
+    return { status: refundStatus(r.data?.status) };
+  }
+  async verifyRefund(reference) {
+    const r = await this.api('GET', `/refund?reference=${encodeURIComponent(reference)}`);
+    const d = [].concat(r.data || []).find(x => x.reference === reference || x.refund_reference === reference);
+    return { status: refundStatus(d?.status) };
   }
 
   // ---------- saved cards (reusable authorizations) ----------
@@ -174,6 +189,7 @@ class PaystackProvider {
   chargeCard() { throw new ProviderError('paystack', 'Raw card entry is disabled in live mode; cards go through Paystack checkout', { retryable: false }); }
 }
 
+function refundStatus(s) { return { processed: 'processed', failed: 'failed', 'needs-attention': 'needs_attention' }[String(s || '').toLowerCase()] || 'pending'; }
 function unsupported(msg) { const e = new ProviderError('paystack', msg, { retryable: false }); e.unsupported = true; return e; }
 function safeEqualHex(a, b) {
   const x = Buffer.from(String(a), 'utf8'), y = Buffer.from(String(b), 'utf8');

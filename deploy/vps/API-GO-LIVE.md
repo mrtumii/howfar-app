@@ -70,3 +70,8 @@ Needs a real `SPONSOR_BANK_REF` or `CBN_LICENCE_REF`; the server will not start 
 webhook URL, `VTPASS_ENV=live` with live VTpass keys and a funded VTpass wallet, `IDENTITY_PROVIDER=dojah` with `DOJAH_ENV=production`.
 Without Dojah nobody can pass Tier 1. Bills are paid from your VTpass wallet, so top it up before it runs out: when it is empty,
 customers are refunded and the log says LOW WALLET BALANCE.
+
+## 11. Airtime and bills only (no wallet)
+Set `LAUNCH_MODE=bills`. Customers pay for each purchase on Paystack's page, VTpass delivers, and a failed purchase is refunded to the
+card or bank it was paid from. Every wallet endpoint is refused by the server. In the Paystack dashboard keep enough balance for refunds.
+Refunds in progress: `GET /v1/ops/refunds` (ops token). It works with STAGE=beta and test keys today.

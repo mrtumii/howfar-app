@@ -84,13 +84,19 @@ function askPin(title = 'Enter your PIN', sub) {
 }
 
 // ---------- data ----------
+const billsOnly = () => S.meta?.features?.wallet === false;
+// The app's settings decide which screens exist, so a dropped request on a weak network must not leave them unknown.
+const loadMeta = async () => { for (let i = 0; !S.meta && i < 3; i++) { if (i) await new Promise(r => setTimeout(r, 800 * i)); S.meta = await api('GET', '/v1/meta', null, { auth: false }).catch(() => null); } return S.meta; };
 async function loadAll() {
+  if (!S.meta && !await loadMeta()) throw new Error('We could not reach Howfar. Check your connection and try again.');
+  if (billsOnly()) { [S.user, S.notif] = await Promise.all([api('GET', '/v1/me'), api('GET', '/v1/notifications')]); S.wallets = []; S.activity = []; S.holds = []; return; }
   const [me, w, act, n, hl] = await Promise.all([api('GET', '/v1/me'), api('GET', '/v1/wallets'), api('GET', '/v1/activity?limit=30'), api('GET', '/v1/notifications'), api('GET', '/v1/holds').catch(() => ({ data: [] }))]);
   S.user = me; S.wallets = w.wallets; S.totalNgn = w.total_ngn; S.activity = act.data; S.notif = n; S.holds = hl.data;
   if (!wallet(S.cur)) S.cur = S.wallets[0]?.currency || 'NGN';
 }
 async function refreshLight() {
   try {
+    if (billsOnly()) { const n = await api('GET', '/v1/notifications'), changed = n.unread !== S.notif.unread; S.notif = n; return changed; }
     const [w, act, n, hl] = await Promise.all([api('GET', '/v1/wallets'), api('GET', '/v1/activity?limit=30'), api('GET', '/v1/notifications'), api('GET', '/v1/holds').catch(() => ({ data: S.holds || [] }))]);
     const changed = JSON.stringify(w.wallets) !== JSON.stringify(S.wallets) || n.unread !== S.notif.unread || JSON.stringify(hl.data) !== JSON.stringify(S.holds);
     S.wallets = w.wallets; S.totalNgn = w.total_ngn; S.activity = act.data; S.notif = n; S.holds = hl.data;
@@ -131,7 +137,7 @@ function otpScreen() {
       const r = await api('POST', '/v1/auth/otp:verify', { identifier: a.identifier, code }, { auth: false });
       token.set(r.token);
       await loadAll();
-      if (!S.user.has_pin) { a.step = 'pin'; a.isNew = r.is_new; render(); }
+      if (!S.user.has_pin && !billsOnly()) { a.step = 'pin'; a.isNew = r.is_new; render(); }
       else { go('home'); render(); if (r.new_phone?.can_confirm) setTimeout(() => openConfirmPhone(), 300); }
     } catch (e) { toast(e.message, true); boxes.forEach(b => (b.value = '')); boxes[0].focus(); }
   };
@@ -686,7 +692,21 @@ function verifyScreen() {
 }
 
 // ---------- profile ----------
+// Bills-only mode: no wallet, so no limits, PIN, Howtag or saved money settings to show.
+function billsProfileScreen() {
+  const row = (ic, title, sub, onclick) => h('button.item', { onclick }, h('div.avatar', icon(ic, 18)), h('div.grow', h('strong', title), sub ? h('div.faint.small', sub) : null), icon('chev', 18));
+  return h('div.screen', topbar('Profile', { back: null }),
+    h('div.card', h('strong', S.user.name || 'Howfar customer'), h('div.muted.small', S.user.phone || S.user.email)),
+    h('h3', 'Help'), h('div.list', row('sparkle', 'Help and support', 'A person replies, with a promised time', () => window.HFApp.openHelp(null)), row('bell', 'Notifications', null, () => go('notifications'))),
+    S.meta?.licence_line ? h('p.faint.small', { style: { margin: '10px 2px' } }, S.meta.licence_line) : null,
+    h('h3', 'Account'), h('div.list',
+      row('sparkle', 'Light / dark theme', null, () => { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'light' ? 'dark' : 'light'; try { localStorage.setItem('hf_theme', r.dataset.theme); } catch {} }),
+      row('close', 'Close my account', 'Deletes your profile', () => sheet((close) => [h('h2', 'Close account permanently?'), h('p.muted.small', 'Your profile is deleted. Purchase records are kept as the law requires.'),
+        h('button.btn.danger', { onclick: (e) => withBusy(e.currentTarget, async () => { await api('POST', '/v1/me/close', {}); close(); token.set(null); S.user = null; toast('Your account is closed'); render(); }) }, 'Close my account'), h('button.btn.ghost', { onclick: close }, 'Keep it')])),
+      row('out', 'Sign out', null, signOut)));
+}
 function profileScreen() {
+  if (billsOnly()) return billsProfileScreen();
   const u = S.user; const l = u.limits;
   const handle = h('input.input', { value: '@' + u.handle });
   return h('div.screen', topbar('Profile', { back: null }),
@@ -800,6 +820,13 @@ function render() {
   if (!token.get() || !S.user || S.auth.step === 'pin') { app.replaceChildren(authScreen()); return; }
   const r = route();
   const screens = { ...window.HFApp.screens, home: homeScreen, add: addScreen, receive: receiveScreen, send: sendScreen, exchange: exchangeScreen, activity: activityScreen, transfer: () => transferScreen(r.arg), cards: cardsScreen, vaults: vaultsScreen, verify: verifyScreen, consents: consentsScreen, profile: profileScreen, business: businessScreen, notifications: notificationsScreen, qr: qrScreen, rates: ratesScreen };
+  if (billsOnly()) {
+    // Only these screens exist in this mode; any other address opens the bills screen.
+    const only = { home: screens.bills, bills: screens.bills, orders: screens.orders, order: () => screens.order(r.arg), help: screens.help, case: screens.case, profile: profileScreen, notifications: notificationsScreen };
+    const tabs = [['home', 'bolt', 'Buy'], ['orders', 'list', 'Orders'], ['help', 'sparkle', 'Help'], ['profile', 'user', 'Me']];
+    app.replaceChildren((only[r.name] || screens.bills)(), h('nav.tabbar', { style: { gridTemplateColumns: 'repeat(4, 1fr)' } }, tabs.map(([k, ic, label]) => h('button' + (r.name === k ? '.on' : ''), { onclick: () => { if (k === 'help') return window.HFApp.openHelp(null); go(k); }, 'aria-label': label }, icon(ic, 22), label))));
+    window.scrollTo(0, 0); return;
+  }
   const screen = (screens[r.name] || homeScreen)();
   if (r.name === 'home') every(6000, async () => { if (await refreshLight() && route().name === 'home' && !document.querySelector('.scrim')) render(); });
   app.replaceChildren(screen, h('nav.tabbar', TABS.map(([k, ic, label]) => h('button' + (r.name === k ? '.on' : ''), { onclick: () => { if (k === 'send') S.send = null; go(k); }, 'aria-label': label }, icon(ic, 22), label))));
@@ -810,7 +837,7 @@ window.addEventListener('hashchange', render);
 (async function boot() {
   try { const t = localStorage.getItem('hf_theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
   if ('serviceWorker' in navigator && !window.Capacitor) navigator.serviceWorker.register('sw.js').catch(() => {});
-  S.meta = await api('GET', '/v1/meta', null, { auth: false }).catch(() => null);
-  if (token.get()) { try { await loadAll(); } catch { token.set(null); } }
+  await loadMeta();
+  if (token.get()) { try { await loadAll(); } catch (e) { if (e.status === 401) token.set(null); else toast(e.message, true); } }
   render();
 })();

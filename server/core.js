@@ -125,7 +125,8 @@ class Core {
     const until = known > 0 ? now() + this.newPhoneHours() * 3600_000 : 0;
     this.db.run('INSERT INTO devices (id, device_hash, user_id, label, first_seen, last_seen, new_phone_until) VALUES (?,?,?,?,?,?,?)', id('dev'), h, user.id, label, now(), now(), until);
     this.audit(user.id, 'device.new', null, { shared_with_accounts: others });
-    if (known > 0) this.notify(user.id, 'security', 'New phone signed in', `Your Howfar account was just opened on a new phone. Until you confirm it with a selfie it can send up to ${format(this.newPhoneLimit(), 'NGN')}. If this was not you, tap Get help now.`, null);
+    if (known > 0 && this.ctx.config.features.wallet === false) this.notify(user.id, 'security', 'New phone signed in', 'Your Howfar account was just opened on a new phone. If this was not you, tap Get help now.', null);
+    else if (known > 0) this.notify(user.id, 'security', 'New phone signed in', `Your Howfar account was just opened on a new phone. Until you confirm it with a selfie it can send up to ${format(this.newPhoneLimit(), 'NGN')}. If this was not you, tap Get help now.`, null);
     return { device_hash: h, is_new: true, new_phone_until: until, first_seen: now() };
   }
   devices(user) {
@@ -381,7 +382,8 @@ class Core {
   // In-app account deletion (App Store 5.1.1(v), Play account deletion policy). Ledger history is kept for the
   // statutory retention period; personal details are removed and the login is freed.
   closeAccount(user, pin) {
-    this.checkPin(user, pin);
+    if (user.pin_hash || this.ctx.config.features.wallet !== false) this.checkPin(user, pin);       // bills-only accounts never set a PIN
+    if (this.db.one("SELECT 1 FROM bill_payments WHERE user_id = ? AND charge_id IS NOT NULL AND (status = 'processing' OR refund_status IN ('due','needs_attention','failed'))", user.id)) throw new MoneyError('order_open', 'Wait for your purchase or refund in progress to finish', 409);
     const money = this.db.all("SELECT currency, credits - debits b FROM accounts WHERE owner_id = ? AND (id LIKE 'wallet:%' OR id LIKE 'vault:%' OR id LIKE 'merchant_%') AND credits - debits != 0", user.id);
     if (money.length) throw new MoneyError('balance_remaining', 'Move or withdraw all balances (wallets, vaults, business) before closing', 409, { balances: money });
     if (this.db.one("SELECT 1 FROM loans WHERE user_id = ? AND status IN ('active','overdue')", user.id)) throw new MoneyError('loan_open', 'Repay your loan before closing your account', 409);

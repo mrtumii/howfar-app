@@ -42,6 +42,7 @@ services:
       SPONSOR_BANK_REF: ${SPONSOR_BANK_REF:-}
       LICENCE_LINE: ${LICENCE_LINE:-}
       # Production needs its own database file, e.g. /data/howfar-live.db. The demo one is refused.
+      LAUNCH_MODE: ${LAUNCH_MODE:-full}                  # bills = airtime and bills paid per purchase, no wallet
       HOWFAR_DB: ${HOWFAR_DB:-/data/howfar.db}
     volumes: [ "howfar-data:/data" ]
     expose: [ "8080" ]

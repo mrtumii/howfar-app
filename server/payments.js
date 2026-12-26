@@ -101,6 +101,9 @@ class Payments {
     return { ...this.presentCharge(this.db.one('SELECT * FROM charges WHERE id = ?', chgId)), next_action: p.next_action || null };
   }
   // Provider webhooks only make a charge due for verification; they never credit anything themselves.
+  // A payment page can outlive our 2 hour wait, or succeed on a second try after a declined card. When the provider says
+  // such a charge was paid after all, look at it again: the money was taken, so it must be credited or delivered.
+  reopenCharge(ref) { this.db.run("UPDATE charges SET status = 'pending', settle_at = ? WHERE id = ? AND status IN ('expired','failed') AND provider_ref IS NOT NULL", now(), ref); }
   nudgeCharge(ref) { this.db.run("UPDATE charges SET settle_at = ? WHERE id = ? AND status = 'pending'", now(), ref); }
   // Called by the worker when the (simulated) provider webhook fires. Verifies with the provider before crediting.
   async settleCharge(chg) {
@@ -117,9 +120,15 @@ class Payments {
       this.db.run("UPDATE charges SET status = 'review', updated_at = ? WHERE id = ?", now(), chg.id); return;
     }
     if (this.db.one('SELECT status FROM charges WHERE id = ?', chg.id).status !== 'pending') return;
+    const settlement = this.ledger.sys('settlement:' + (verifier.name !== 'sandbox' || chg.purpose === 'bill' ? verifier.name.toUpperCase() : chg.method.toUpperCase()), chg.currency);
+    if (chg.purpose === 'bill') {
+      this.db.tx(() => { const t = this.ctx.orders.postPaid(chg, settlement); this.db.run("UPDATE charges SET status = 'succeeded', txn_id = ?, updated_at = ? WHERE id = ?", t.id, now(), chg.id); });
+      await this.products.deliverBill(chg.purpose_ref);
+      return;
+    }
     this.db.tx(() => {
       const entries = [
-        { account: this.ledger.sys('settlement:' + (verifier.name !== 'sandbox' ? verifier.name.toUpperCase() : chg.method.toUpperCase()), chg.currency), dir: 'D', amount: chg.amount, currency: chg.currency },
+        { account: settlement, dir: 'D', amount: chg.amount, currency: chg.currency },
         { account: this.ledger.wallet(chg.user_id, chg.currency), dir: 'C', amount: chg.amount - chg.fee, currency: chg.currency }
       ];
       if (chg.fee) entries.push({ account: this.ledger.sys('fees', chg.currency), dir: 'C', amount: chg.fee, currency: chg.currency });
@@ -135,12 +144,14 @@ class Payments {
   async refreshCharge(user, chargeId) {
     const c = this.db.one('SELECT * FROM charges WHERE id = ? AND user_id = ?', chargeId, user.id);
     if (!c) throw new MoneyError('not_found', 'Not found', 404);
+    // An order that looked unpaid is asked about again for a day, in case the customer paid after we stopped waiting.
+    if (c.purpose === 'bill' && ['failed', 'expired'].includes(c.status) && now() - c.created_at < 24 * 3600_000) { this.reopenCharge(c.id); c.status = 'pending'; }
     if (c.status === 'pending' && c.provider_ref) {
       try { await this.settleCharge(c); } catch (e) { this.ctx.log('charge refresh failed', c.id, e.message); }
     }
     return this.presentCharge(this.db.one('SELECT * FROM charges WHERE id = ?', c.id));
   }
-  presentCharge(c) { return { id: c.id, method: c.method, currency: c.currency, amount: c.amount, fee: c.fee, net: c.amount - c.fee, status: c.status, created_at: new Date(c.created_at).toISOString() }; }
+  presentCharge(c) { return { id: c.id, method: c.method, currency: c.currency, amount: c.amount, fee: c.fee, net: c.amount - c.fee, status: c.status, purpose: c.purpose || null, purpose_ref: c.purpose_ref || null, created_at: new Date(c.created_at).toISOString() }; }
 
   // Sandbox: someone abroad pays your local account details (ACH, SEPA, FPS, SWIFT...). Real life: provider webhook.
   simulateInbound(user, { currency, amount, sender_name = 'Global Sender Ltd', rail }) {
@@ -609,6 +620,7 @@ class Payments {
         try { await this.processTransfer(tr); }
         catch (e) { this.ctx.log('transfer verify failed', tr.id, e.message); this.db.run('UPDATE transfers SET settle_at = ? WHERE id = ?', now() + 30_000, tr.id); }
       }
+      if (this.ctx.orders) await this.ctx.orders.tick();
       if (this.products) await this.products.tick();
       if (this.gateway) await this.gateway.tick();
       if (this.ctx.support) this.ctx.support.tick();

@@ -36,6 +36,7 @@ class Ledger {
       in_flight: ['SUSPENSE', 'Payouts in flight'],
       auth_hold: ['SUSPENSE', 'Card/wallet authorisation holds'],
       review: ['SUSPENSE', 'Held for review'],
+      refunds_due: ['SUSPENSE', 'Refunds owed to customers'],
       agent_hold: ['SUSPENSE', 'Agent cash-out codes awaiting the counter'],
       interest: ['INCOME', 'Loan interest income']
     };

@@ -13,6 +13,7 @@ const { Gateway } = require('./gateway');
 const { Support } = require('./support');
 const { Holds } = require('./holds');
 const { Products } = require('./products');
+const { Orders, allowedInBillsMode } = require('./orders');
 const { Collections } = require('./collections');
 const { RAILS, validateBeneficiary } = require('./rails');
 const { buildProviders, missingConfig } = require('./providers');
@@ -38,6 +39,9 @@ function loadConfig(env = process.env) {
   // These are references to real approvals (licence numbers, partner agreements). The server cannot verify them; ops must.
   const on = (k) => env[k] !== 'false';
   const features = { agents: on('FEATURE_AGENT_CASHOUT'), loans: on('FEATURE_LOANS'), ajo: on('FEATURE_AJO'), bills: on('FEATURE_BILLS') };
+  // LAUNCH_MODE=bills: airtime and bills paid per purchase. The wallet and everything built on it is switched off.
+  if (env.LAUNCH_MODE && !['full', 'bills'].includes(env.LAUNCH_MODE)) throw new Error('LAUNCH_MODE must be full or bills');
+  if (env.LAUNCH_MODE === 'bills') Object.assign(features, { wallet: false, agents: false, loans: false, ajo: false });
   const gaps = [];
   if (!sandbox) {
     if (features.bills && (env.BILLS_PROVIDER || 'sandbox') === 'sandbox') { features.bills = false; }
@@ -107,6 +111,7 @@ function createContext({ config = loadConfig(), env = process.env, dbFile, provi
   ctx.gateway = new Gateway(ctx);
   ctx.collections = new Collections(ctx);
   ctx.products = new Products(ctx);
+  ctx.orders = new Orders(ctx);
   ctx.support = new Support(ctx);
   ctx.holds = new Holds(ctx);
   ctx.payments.collections = ctx.collections;
@@ -201,7 +206,7 @@ function buildRoutes(ctx) {
       const ev = String(req.body.event || ''); const d = req.body.data || {}; const ref = String(d.reference || '');
       if (ev === 'charge.success' && ref) {
         const chg = db.one('SELECT id, status FROM charges WHERE id = ? OR provider_ref = ?', ref, ref);
-        if (chg) { if (chg.status === 'pending') pay.nudgeCharge(chg.id); }
+        if (chg) { pay.reopenCharge(chg.id); pay.nudgeCharge(chg.id); }
         // Not one of our charges: maybe a bank transfer into a dedicated account. verifyTransaction re-checks the channel
         // with Paystack, so a card payment can never be credited a second time as an inbound transfer.
         else if (d.channel === 'dedicated_nuban') {
@@ -211,6 +216,7 @@ function buildRoutes(ctx) {
         }
         db.run("UPDATE payment_intents SET updated_at = ? WHERE id = ? AND status = 'requires_action'", Date.now(), ref);
       }
+      if (/^refund\./.test(ev) && d.refund_reference) ctx.orders.nudgeRefund(d.refund_reference);
       if (/^transfer\./.test(ev) && ref) pay.nudgeTransfer(ref);
       return { received: true };
     }),
@@ -286,6 +292,10 @@ function buildRoutes(ctx) {
     route('GET', '/v1/bills/{category}/items', 'user', async (req, p) => ({ data: await ctx.products.billCatalog(p.category) })),
     route('POST', '/v1/bills/{category}/validate', 'user', (req, p) => ctx.products.validateBill(p.category, req.body)),
     route('POST', '/v1/bills', 'user', (req) => ctx.products.payBill(req.user, req.body, pin(req), req.idemKey)),
+    // bills-only mode: pay for one purchase at the payment provider, no wallet
+    route('POST', '/v1/bills/orders', 'user', (req) => { if (ctx.config.features.wallet !== false) throw new MoneyError('feature_disabled', 'Pay bills from your wallet', 403); return ctx.orders.create(req.user, req.body, req.idemKey); }),
+    route('GET', '/v1/bills/orders', 'user', (req) => ({ data: db.all('SELECT * FROM bill_payments WHERE user_id = ? AND charge_id IS NOT NULL ORDER BY created_at DESC LIMIT 30', req.user.id).map(b => ctx.orders.view(b)) })),
+    route('GET', '/v1/bills/orders/{id}', 'user', (req, p) => ctx.orders.view(ctx.orders.mine(req.user, p.id))),
     route('GET', '/v1/bills', 'user', (req) => ({ data: ctx.products.bills(req.user) })),
 
     // business dashboard (session auth)
@@ -329,6 +339,7 @@ function buildRoutes(ctx) {
     route('POST', '/v1/ops/support/{id}/reply', 'ops', (req, p) => ctx.support.agentReply(p.id, req.body || {})),
     route('GET', '/v1/ops/holds', 'ops', () => ({ data: ctx.holds.queue() })),
     route('POST', '/v1/ops/holds/{id}/decide', 'ops', (req, p) => ctx.holds.decide(p.id, req.body || {})),
+    route('GET', '/v1/ops/refunds', 'ops', () => ({ data: ctx.orders.openRefunds() })),
     route('GET', '/v1/ops/stuck-bills', 'ops', () => ({ data: ctx.products.stuckBills() })),
     route('GET', '/v1/ops/reviews', 'ops', () => ({ data: db.all("SELECT * FROM transfers WHERE status = 'in_review' ORDER BY created_at").map(t => ({ ...pay.presentTransfer(t), risk_score: t.risk_score, risk_reasons: JSON.parse(t.risk_reasons || '[]') })) })),
     route('POST', '/v1/ops/reviews/{id}', 'ops', async (req, p) => pay.reviewDecision(p.id, req.body.decision === 'approve' ? 'approve' : 'reject')),
@@ -345,7 +356,7 @@ function buildRoutes(ctx) {
 // Requests per window. identity calls cost money at the provider and are the main target of fraud rings.
 // Per IP, except identity_user (per account). Mobile carriers put many people behind one IP, so per-IP limits stay generous.
 const RATE = { auth: [10, 60_000], identity: [30, 10 * 60_000], identity_user: [6, 10 * 60_000], money: [30, 60_000], default: [300, 60_000] };
-const MONEY_PATHS = /^\/v1\/(transfers|p2p|payouts|wallets\/fund|fx\/convert|bills$|agents\/|credit\/loans|business\/withdraw|checkout\/[^/]+\/pay)/;
+const MONEY_PATHS = /^\/v1\/(transfers|p2p|payouts|wallets\/fund|fx\/convert|bills$|agents\/|credit\/loans|bills\/orders$|business\/withdraw|checkout\/[^/]+\/pay)/;
 const BODY_LIMIT = { identity: 9_000_000, default: 100_000 };
 // API responses are data, never pages: forbid framing, sniffing, caching and any active content.
 const SECURITY_HEADERS = {
@@ -395,6 +406,7 @@ function createServer(ctx) {
     const match = routes.map(r => ({ r, m: r.method === req.method && url.pathname.match(r.rx) })).find(x => x.m);
     // Simulators create money out of nothing, so in production they do not exist.
     if (!match || (!ctx.config.sandbox && url.pathname.startsWith('/v1/sandbox/'))) return send(404, { error: { code: 'not_found', message: 'No such endpoint' } }, cors);
+    if (ctx.config.features.wallet === false && !allowedInBillsMode(req.method, url.pathname)) return send(403, { error: { code: 'feature_disabled', message: 'Not available. Howfar currently sells airtime and bills only.' } }, cors);
     const { r, m } = match;
     const params = {}; r.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1])));
     const kind = r.method !== 'POST' ? 'default' : r.pattern.startsWith('/v1/auth/') ? 'auth' : r.pattern.startsWith('/v1/identity/') ? 'identity' : MONEY_PATHS.test(url.pathname) ? 'money' : 'default';

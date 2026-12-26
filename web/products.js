@@ -25,13 +25,17 @@
       cust.addEventListener('blur', check);
       const btn = h('button.btn', { onclick: () => withBusy(btn, async () => {
         const amount = item.amount || toMinor(st.amount, 'NGN'); if (!amount) throw new Error('Enter an amount');
+        if (S.meta?.features?.wallet === false) {
+          const o = await api('POST', '/v1/bills/orders', { category: st.cat, item_code: st.item, customer: cust.value, amount }, { idem: st.idem ||= uuid() });
+          S.bill = { cat: st.cat }; return go('order/' + o.id);
+        }
         const pin = await askPin('Pay bill', `${money(amount + item.fee, 'NGN')} · ${item.name}`); if (!pin) return;
         const b = await api('POST', '/v1/bills', { category: st.cat, item_code: st.item, customer: cust.value, amount, pin }, { idem: st.idem ||= uuid() });
         S.bill = { cat: st.cat }; await loadAll();
         if (b.status === 'reversed') throw new Error('The biller declined it. You have been refunded in full.');
         success(b.status === 'successful' ? (b.token || !/PREPAID/i.test(item_code_of(b)) ? 'Payment successful' : 'Paid, token on its way') : 'Payment processing', money(b.amount, 'NGN'), [b.status_message ? h('p.small', { style: { margin: '0 0 8px' } }, b.status_message) : null, kv('Product', b.item), kv('Customer', b.customer_name || b.customer), b.fee ? kv('Fee', money(b.fee, 'NGN')) : null,
           b.token ? h('div', { style: { marginTop: '8px' } }, h('div.tiny.faint', 'Meter token'), h('div', { style: { fontSize: '20px', fontWeight: 650, letterSpacing: '.06em' } }, b.token), b.units ? h('div.faint.small', b.units) : null) : null]);
-      }) }, 'Pay');
+      }) }, S.meta?.features?.wallet === false ? 'Continue' : 'Pay');
       box.replaceChildren(...[ // replaceChildren turns null into the text "null", so drop empty slots
         h('label.field', h('span', 'Provider / plan'), h('select.input', { onchange: (e) => { st.item = e.target.value; render(); } }, r.data.map(i => h('option', { value: i.item_code, selected: i.item_code === st.item }, i.name + (i.amount ? ' · ' + money(i.amount, 'NGN') : ''))))),
         h('label.field', h('span', item?.label || 'Customer'), cust), who,
@@ -39,6 +43,7 @@
         item?.fee ? h('p.faint.small', `Convenience fee ${money(item.fee, 'NGN')}`) : null, btn].filter(Boolean));
     }).catch(e => box.replaceChildren(h('div.empty', e.message)));
     const hist = h('div');
+    if (S.meta?.features?.wallet === false) return h('div.screen', topbar('Buy airtime and pay bills', { back: null }), h('div.seg', CATS.map(([k, l]) => h('button' + (st.cat === k ? '.on' : ''), { onclick: () => { S.bill = { cat: k }; render(); } }, l))), box);
     api('GET', '/v1/bills').then(r => r.data.length && hist.replaceChildren(h('h3', 'Recent'), h('div.list', r.data.slice(0, 6).map(b => h('div.item', h('div.avatar', icon('bolt', 18)), h('div.grow', h('strong', b.item), h('div.faint.small', `${b.customer} · ${ago(b.created_at)}${b.token ? ' · token ' + b.token : ''}`), b.status !== 'successful' || (!b.token && b.category === 'electricity') ? h('div.small', { style: { marginTop: '4px' } }, b.status_message) : null), h('div', { style: { textAlign: 'right' } }, h('div.amt', money(b.amount, 'NGN')), b.status !== 'successful' ? statusBadge(b.status) : null)))))).catch(() => {});
     return h('div.screen', topbar('Pay bills'), h('div.seg', CATS.map(([k, l]) => h('button' + (st.cat === k ? '.on' : ''), { onclick: () => { S.bill = { cat: k }; render(); } }, l))), box, hist);
   }
@@ -227,5 +232,36 @@
     return box;
   }
 
-  Object.assign(window.HFApp.screens, { bills: billsScreen, loans: loansScreen, ajo: ajoScreen, agents: agentsScreen, autopay: autopayScreen });
+  // ---------- bills-only mode: one purchase, paid on the payment provider's page ----------
+  const ORDER = { awaiting_payment: ['warn', 'Awaiting payment'], processing: ['warn', 'Delivering'], successful: ['good', 'Delivered'], canceled: ['', 'Not paid'], reversed: ['bad', 'Refunding'] };
+  const orderBadge = (o) => { const [c, t] = o.refund_status === 'processed' ? ['good', 'Refunded'] : ORDER[o.status] || ['', o.status]; return h('span.badge' + (c ? '.' + c : ''), t); };
+  function ordersScreen() {
+    const box = h('div', h('div.empty', h('span.spinner')));
+    api('GET', '/v1/bills/orders').then(r => box.replaceChildren(r.data.length ? h('div.list', r.data.map(o => h('button.item', { onclick: () => go('order/' + o.id) }, h('div.avatar', icon('bolt', 18)),
+      h('div.grow', h('strong', o.item), h('div.faint.small', `${o.customer} · ${ago(o.created_at)}`)), h('div', { style: { textAlign: 'right' } }, h('div.amt', money(o.amount + o.fee, 'NGN')), orderBadge(o))))) : h('div.card.empty', 'Nothing bought yet.')))
+      .catch(e => box.replaceChildren(h('div.empty', e.message)));
+    return h('div.screen', topbar('Orders', { back: null }), box);
+  }
+  function orderScreen(id) {
+    const box = h('div', h('div.empty', h('span.spinner')));
+    let shown = '';
+    const paint = (o) => {
+      const key = o.status + o.refund_status + o.token + o.status_message; if (key === shown) return; shown = key;
+      const paid = !['awaiting_payment', 'canceled'].includes(o.status), brand = S.meta?.providers?.funding === 'paystack' ? 'Paystack' : 'our payment partner';
+      box.replaceChildren(...[
+        h('div.card', h('div.row.between', h('strong', o.item), orderBadge(o)), h('div', { style: { fontSize: '32px', fontWeight: 650, margin: '8px 0 4px' } }, money(o.amount + o.fee, 'NGN')), h('p.small', { role: 'status' }, o.status_message),
+          h('div.divider'), kv('For', o.customer_name ? `${o.customer_name} · ${o.customer}` : o.customer), kv('Price', money(o.amount, 'NGN')), o.fee ? kv('Howfar fee', money(o.fee, 'NGN')) : null, kv('Order', o.id),
+          o.token ? h('div', { style: { marginTop: '8px' } }, h('div.tiny.faint', 'Meter token'), h('div', { style: { fontSize: '20px', fontWeight: 650, letterSpacing: '.06em' } }, o.token), o.units ? h('div.faint.small', o.units) : null) : null),
+        o.checkout_url ? h('button.btn', { onclick: () => HF.openExternal(o.checkout_url) }, icon('lock', 18), `Pay ${money(o.amount + o.fee, 'NGN')} with ${brand}`) : null,
+        o.checkout_url ? h('p.muted.small', `You pay on ${brand}'s secure page. Howfar never sees your card details. If we cannot deliver, you are refunded in full to the card or bank you paid with.`) : null,
+        !paid ? h('button.btn.ghost', { onclick: (e) => withBusy(e.currentTarget, async () => { await api('POST', `/v1/charges/${o.charge_id}/verify`); const n = await load(); if (['awaiting_payment', 'canceled'].includes(n.status)) toast('No payment found yet. If you just paid, it can take a minute.'); }) }, 'I have paid, check now') : null,
+        h('button.btn.ghost', { onclick: () => window.HFApp.openHelp({ kind: 'bill', id: o.id, label: `${money(o.amount + o.fee, 'NGN')} · ${o.item}` }, 'money_missing') }, 'Get help with this order')].filter(Boolean));
+    };
+    const load = async () => { const o = await api('GET', '/v1/bills/orders/' + encodeURIComponent(id)); paint(o); return o; };
+    load().then(o => { if (o.status === 'awaiting_payment') return api('POST', `/v1/charges/${o.charge_id}/verify`).then(load); }).catch(e => { if (!shown) box.replaceChildren(h('div.empty', e.message)); });
+    window.HFApp.every(4000, () => load().catch(() => {}));
+    return h('div.screen', topbar('Order', { back: 'orders' }), box);
+  }
+
+  Object.assign(window.HFApp.screens, { orders: ordersScreen, order: orderScreen, bills: billsScreen, loans: loansScreen, ajo: ajoScreen, agents: agentsScreen, autopay: autopayScreen });
 })();
