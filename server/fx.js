@@ -17,7 +17,7 @@ function spreadBps(a, b) {
 }
 
 class FX {
-  constructor(db, { frozen = false } = {}) { this.db = db; this.frozen = frozen; }
+  constructor(db, { frozen = false, requireLive = false } = {}) { this.db = db; this.frozen = frozen; this.requireLive = requireLive; }
 
   // A live feed (e.g. Flutterwave transfer rates) overrides the reference snapshot for the currencies it covers.
   setLiveMids(table) { this.live = { ...(this.live || {}), ...table }; this.liveAt = now(); }
@@ -36,8 +36,14 @@ class FX {
     const m = this.midTable();
     return m[assertCurrency(to)] / m[assertCurrency(from)];
   }
+  // Production converts only at rates from a live feed, never at the built-in reference snapshot.
+  available(...ccys) {
+    if (!this.requireLive) return true;
+    return !!this.live && now() - this.liveAt < 30 * 60_000 && ccys.every(c => c === 'USD' || this.live[c]);
+  }
   // Customer rate: mid minus spread (customer always gets slightly less of the buy currency).
   rate(from, to) {
+    if (from !== to && !this.available(from, to)) throw new MoneyError('fx_unavailable', 'Currency exchange is not available yet', 503);
     const mid = this.mid(from, to);
     const bps = spreadBps(from, to);
     return { mid, rate: mid * (1 - bps / 10_000), spreadBps: bps };

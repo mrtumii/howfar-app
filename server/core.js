@@ -7,6 +7,8 @@ const { MoneyError, CURRENCIES, factor, format } = require('./money');
 const sha256 = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 const SESSION_TTL = 30 * 24 * 3600_000;
 const OTP_TTL = 5 * 60_000;
+// Seeded demo accounts (server/seed.js). 0800 numbers are toll-free lines, so no real phone can own one.
+const DEMO_IDENTIFIER = /^\+2348000000\d{3}$|@example\.com$/;
 
 // CBN tiered KYC (NGN minor units). Non-NGN activity is converted at mid rate before checking.
 const TIERS = {
@@ -41,16 +43,19 @@ class Core {
       throw new MoneyError('rate_limited', 'Too many codes requested. Try again in a few minutes.', 429);
     }
     // Sandbox uses a fixed code so testers and store reviewers can sign in. Production sends a random code by SMS/email.
-    const code = this.ctx.config.sandbox ? this.ctx.config.otpSandboxCode : String(crypto.randomInt(0, 1e6)).padStart(6, '0');
+    const real = this.ctx.config.smsOtp && !(this.ctx.config.sandbox && DEMO_IDENTIFIER.test(value));
+    if (real && kind !== 'phone') throw new MoneyError('phone_required', 'Sign in with your phone number. Codes by email are not available yet.');
+    if (real && !this.ctx.config.smsPrefixes.some(p => value.startsWith('+' + p))) throw new MoneyError('country_unavailable', 'Sign-in codes are not available for this country yet', 403);
+    const code = !real ? this.ctx.config.otpSandboxCode : String(crypto.randomInt(0, 1e6)).padStart(6, '0');
     const windowStart = prev && t - prev.window_start < 10 * 60_000 ? prev.window_start : t;
     const sent = prev && windowStart === prev.window_start ? prev.sent_count + 1 : 1;
     this.db.run('INSERT OR REPLACE INTO otps (identifier, code_hash, expires_at, attempts, sent_count, window_start) VALUES (?,?,?,?,?,?)',
       value, sha256(value + ':' + code), t + OTP_TTL, 0, sent, windowStart);
-    if (!this.ctx.config.sandbox) {
+    if (real) {
       try { await this.ctx.notifier.sendOtp(kind, value, code); }
       catch (e) { this.ctx.log('otp send failed', e.message); throw new MoneyError('otp_send_failed', 'We could not send your code. Try again.', 503); }
     }
-    return { channel: kind, destination: kind === 'phone' ? value.replace(/(\+\d{3})\d+(\d{4})/, '$1 ••• $2') : value.replace(/^(.{2}).*(@.*)$/, '$1••••$2'), expires_in: OTP_TTL / 1000, sandbox_hint: this.ctx.config.sandbox ? 'Sandbox code is ' + code : undefined };
+    return { channel: kind, destination: kind === 'phone' ? value.replace(/(\+\d{3})\d+(\d{4})/, '$1 ••• $2') : value.replace(/^(.{2}).*(@.*)$/, '$1••••$2'), expires_in: OTP_TTL / 1000, sandbox_hint: !real ? 'Sandbox code is ' + code : undefined };
   }
 
   verifyOtp(identifier, code, profile = {}, device = null) {
@@ -120,7 +125,8 @@ class Core {
     const until = known > 0 ? now() + this.newPhoneHours() * 3600_000 : 0;
     this.db.run('INSERT INTO devices (id, device_hash, user_id, label, first_seen, last_seen, new_phone_until) VALUES (?,?,?,?,?,?,?)', id('dev'), h, user.id, label, now(), now(), until);
     this.audit(user.id, 'device.new', null, { shared_with_accounts: others });
-    if (known > 0) this.notify(user.id, 'security', 'New phone signed in', `Your Howfar account was just opened on a new phone. Until you confirm it with a selfie it can send up to ${format(this.newPhoneLimit(), 'NGN')}. If this was not you, tap Get help now.`, null);
+    if (known > 0 && this.ctx.config.features.wallet === false) this.notify(user.id, 'security', 'New phone signed in', 'Your Howfar account was just opened on a new phone. If this was not you, tap Get help now.', null);
+    else if (known > 0) this.notify(user.id, 'security', 'New phone signed in', `Your Howfar account was just opened on a new phone. Until you confirm it with a selfie it can send up to ${format(this.newPhoneLimit(), 'NGN')}. If this was not you, tap Get help now.`, null);
     return { device_hash: h, is_new: true, new_phone_until: until, first_seen: now() };
   }
   devices(user) {
@@ -376,7 +382,8 @@ class Core {
   // In-app account deletion (App Store 5.1.1(v), Play account deletion policy). Ledger history is kept for the
   // statutory retention period; personal details are removed and the login is freed.
   closeAccount(user, pin) {
-    this.checkPin(user, pin);
+    if (user.pin_hash || this.ctx.config.features.wallet !== false) this.checkPin(user, pin);       // bills-only accounts never set a PIN
+    if (this.db.one("SELECT 1 FROM bill_payments WHERE user_id = ? AND charge_id IS NOT NULL AND (status = 'processing' OR refund_status IN ('due','needs_attention','failed'))", user.id)) throw new MoneyError('order_open', 'Wait for your purchase or refund in progress to finish', 409);
     const money = this.db.all("SELECT currency, credits - debits b FROM accounts WHERE owner_id = ? AND (id LIKE 'wallet:%' OR id LIKE 'vault:%' OR id LIKE 'merchant_%') AND credits - debits != 0", user.id);
     if (money.length) throw new MoneyError('balance_remaining', 'Move or withdraw all balances (wallets, vaults, business) before closing', 409, { balances: money });
     if (this.db.one("SELECT 1 FROM loans WHERE user_id = ? AND status IN ('active','overdue')", user.id)) throw new MoneyError('loan_open', 'Repay your loan before closing your account', 409);

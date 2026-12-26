@@ -446,10 +446,14 @@ class Products {
     const item = await this.findItem(category, item_code);
     return this.billsProvider.validateBill(item, String(customer || '').trim());
   }
-  async payBill(user, { category, item_code, customer, amount }, pin, idemKey) {
-    const item = await this.findItem(category, item_code);
+  billAmount(item, amount) {
     const amt = item.amount || assertAmount(amount);
     if (!item.amount && (amt < 50_00 || amt > 500_000_00)) throw new MoneyError('invalid_amount', 'Amount must be between ₦50 and ₦500,000');
+    return amt;
+  }
+  async payBill(user, { category, item_code, customer, amount }, pin, idemKey) {
+    const item = await this.findItem(category, item_code);
+    const amt = this.billAmount(item, amount);
     this.core.checkPin(user, pin);
     const v = await this.billsProvider.validateBill(item, String(customer || '').trim());
     if (!v.valid) throw new MoneyError('invalid_customer', v.reason || 'Customer not found');
@@ -464,15 +468,26 @@ class Products {
       this.db.run('INSERT INTO bill_payments (id, user_id, category, biller_code, item_code, item_name, customer, customer_name, amount, fee, status, txn_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         bid, user.id, category, item.biller_code, item.item_code, item.name, v.customer, v.customer_name || null, amt, item.fee, 'processing', t.id, now(), now());
     });
+    return this.deliverBill(bid);
+  }
+  // Buys a bill whose money is already set aside. Called once per bill, right after the money is posted.
+  async deliverBill(bid) {
+    const b = this.db.one('SELECT * FROM bill_payments WHERE id = ?', bid), user = this.db.one('SELECT * FROM users WHERE id = ?', b.user_id);
+    const item = { item_code: b.item_code, biller_code: b.biller_code, name: b.item_name, fee: b.fee };
+    // Store the provider's reference before paying: after a crash the worker must requery the real purchase, not refund an unknown id.
+    this.db.run('UPDATE bill_payments SET provider_ref = ?, settle_at = ? WHERE id = ?', this.billsProvider.requestId ? this.billsProvider.requestId(bid, b.created_at) : bid, now() + 60_000, bid);
     try {
-      const r = await this.billsProvider.payBill({ ref: bid, item, customer: v.customer, amount: amt, phone: user.phone, createdAt: this.db.one('SELECT created_at FROM bill_payments WHERE id = ?', bid).created_at });
+      const r = await this.billsProvider.payBill({ ref: bid, item, customer: b.customer, amount: b.amount, phone: user.phone, createdAt: b.created_at });
       this.db.run('UPDATE bill_payments SET provider_ref = ?, token = ?, units = ?, settle_at = ? WHERE id = ?', r.provider_ref, r.token || null, r.units || null, now() + 30_000, bid);
       if (r.status === 'successful') this.db.tx(() => this.settleBill(this.db.one('SELECT * FROM bill_payments WHERE id = ?', bid)));
       else if (r.status === 'failed') this.db.tx(() => this.reverseBill(this.db.one('SELECT * FROM bill_payments WHERE id = ?', bid), 'Biller rejected the payment'));
     } catch (e) {
+      this.ctx.log('bill payment refused', bid, e.message);     // e.g. low VTpass wallet, product not whitelisted: staff must fix
       if (!e.retryable) this.db.tx(() => this.reverseBill(this.db.one('SELECT * FROM bill_payments WHERE id = ?', bid), 'Biller rejected the payment'));
       else this.db.run('UPDATE bill_payments SET settle_at = ? WHERE id = ?', now() + 30_000, bid);
     }
+    const done = this.db.one('SELECT * FROM bill_payments WHERE id = ?', bid);
+    if (done.refund_status === 'due') await this.ctx.orders.refund(bid);
     return this.billView(this.db.one('SELECT * FROM bill_payments WHERE id = ?', bid));
   }
   settleBill(b) {
@@ -487,6 +502,7 @@ class Products {
   }
   reverseBill(b, reason) {
     if (b.status !== 'processing') return;
+    if (b.charge_id) return this.ctx.orders.reverse(b, reason);      // paid at checkout: refund the card or bank, there is no wallet
     this.ledger.post({ type: 'BILL_REVERSAL', userId: b.user_id, ref: b.id, idempotencyKey: 'billrev:' + b.id, meta: { reason }, entries: [
       { account: this.ledger.sys('in_flight', 'NGN'), dir: 'D', amount: b.amount, currency: 'NGN' },
       ...(b.fee ? [{ account: this.ledger.sys('fees', 'NGN'), dir: 'D', amount: b.fee, currency: 'NGN' }] : []),
@@ -499,6 +515,8 @@ class Products {
   // complaints.md #2: one plain sentence on where the user's money is, and when they will have an answer.
   billStatus(b) {
     const total = format(b.amount + b.fee, 'NGN');
+    const own = b.charge_id && this.ctx.orders.status(b);
+    if (own) return { message: own, resolve_by: null };
     if (b.status === 'reversed') return { message: `Not completed. ${total} is back in your wallet.`, resolve_by: null };
     if (b.status === 'successful') return this.needsToken(b) && !b.token
       ? { message: `Paid to the biller. Your meter token has not arrived yet. We keep asking and will notify you; if it is not here by ${lagosTime(b.created_at + BILL_RESOLVE_MS)}, our team chases the biller or refunds you.`, resolve_by: b.created_at + BILL_RESOLVE_MS }
