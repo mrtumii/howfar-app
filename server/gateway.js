@@ -110,7 +110,7 @@ class Gateway {
     const m = this.db.one('SELECT * FROM merchants WHERE id = ?', pi.merchant_id);
     const view = { id: pi.id, merchant: { name: m.name }, amount: pi.amount, currency: pi.currency, description: pi.description, status: pi.status, test_mode: this.ctx.config.sandbox };
     if (payer) {
-      view.wallet_options = this.ctx.payments.wallets(payer).map(w => {
+      view.wallet_options = this.ctx.payments.wallets(payer).filter(w => w.currency === pi.currency || this.fx.available(w.currency, pi.currency)).map(w => {
         const need = w.currency === pi.currency ? pi.amount : this.payerAmount(pi.amount, pi.currency, w.currency);
         return { currency: w.currency, balance: w.balance, pay_amount: need, rate: w.currency === pi.currency ? 1 : Number(this.fx.rate(w.currency, pi.currency).rate.toPrecision(6)), sufficient: w.balance >= need };
       });
@@ -341,6 +341,7 @@ class Gateway {
     const due = this.db.all("SELECT currency, COUNT(*) c, SUM(amount_captured) gross, SUM(fee) fees FROM payment_intents WHERE merchant_id = ? AND status = 'succeeded' AND settled = 0 AND updated_at <= ? GROUP BY currency", m.id, cutoff);
     const out = [];
     for (const d of due) {
+      if (m.auto_convert && m.settlement_ccy !== d.currency && !this.fx.available(d.currency, m.settlement_ccy)) continue;    // stays pending until there is a live rate
       out.push(this.db.tx(() => {
         const pendingAcct = this.merchantAcct(m, d.currency, 'pending');
         const net = Math.min(d.gross - d.fees, this.ledger.balance(pendingAcct));    // refunds may already have drawn on pending

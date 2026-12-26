@@ -48,6 +48,11 @@ class Payments {
   }
   // Local receiving details per currency so the user can be paid from abroad like a local (sandbox numbers, valid formats).
   accountDetails(user, ccy) {
+    if (!this.ctx.config.sandbox) {
+      // Production shows only an account number a bank really issued.
+      const va = ccy === 'NGN' && this.db.one("SELECT * FROM virtual_accounts WHERE user_id = ? AND status = 'active'", user.id);
+      return va ? { rail: 'NIP', bank_name: va.bank_name, account_number: va.account_number, account_name: va.account_name || user.name } : null;
+    }
     const seed = user.id + ccy;
     switch (ccy) {
       case 'NGN': return { rail: 'NIP', bank_name: 'Howfar MFB (sandbox)', bank_code: '090999', account_number: digitsFrom(seed, 10), account_name: user.name };
@@ -554,7 +559,7 @@ class Payments {
   // ---------- Virtual cards (sandbox issuing). The full PAN is never stored. ----------
   createCard(user, { currency = 'USD', monthly_limit }) {
     const ccy = assertCurrency(currency);
-    if (user.tier < 3 && !this.ctx.config.sandbox) throw new MoneyError('tier_required', 'Complete Tier 3 to issue a card', 403);
+    if (!this.ctx.config.sandbox) throw new MoneyError('feature_disabled', 'Virtual cards are not available yet', 403);     // no card issuer is connected
     this.core.assertCurrencyAllowed(user, ccy);
     this.ledger.wallet(user.id, ccy);
     const cid = id('card');

@@ -19,6 +19,30 @@ services:
       PAYSTACK_SECRET_KEY: ${PAYSTACK_SECRET_KEY:-}      # sk_test_… server only
       PAYSTACK_PUBLIC_KEY: ${PAYSTACK_PUBLIC_KEY:-}      # pk_test_…
       PAYSTACK_WEBHOOK_SECRET: ${PAYSTACK_WEBHOOK_SECRET:-}  # whsec_… ; webhook URL https://api.howfar.com.ng/v1/callbacks/paystack
+      # Bills. VTPASS_ENV=sandbox with STAGE=beta, live with STAGE=production (the server refuses any other mix).
+      BILLS_PROVIDER: ${BILLS_PROVIDER:-sandbox}         # sandbox | vtpass
+      VTPASS_ENV: ${VTPASS_ENV:-sandbox}                 # sandbox | live
+      VTPASS_API_KEY: ${VTPASS_API_KEY:-}
+      VTPASS_PUBLIC_KEY: ${VTPASS_PUBLIC_KEY:-}
+      VTPASS_SECRET_KEY: ${VTPASS_SECRET_KEY:-}
+      # Sign-in codes by SMS. With STAGE=beta real numbers get a real code; the demo accounts keep 123456.
+      SMS_PROVIDER: ${SMS_PROVIDER:-}                    # termii
+      TERMII_API_KEY: ${TERMII_API_KEY:-}
+      TERMII_BASE_URL: ${TERMII_BASE_URL:-}              # your account's own base URL, shown on the Termii dashboard
+      TERMII_SENDER_ID: ${TERMII_SENDER_ID:-Howfar}      # must be approved by Termii
+      TERMII_CHANNEL: ${TERMII_CHANNEL:-dnd}             # dnd (Termii must activate it) | generic
+      SMS_ALLOWED_PREFIXES: ${SMS_ALLOWED_PREFIXES:-234}  # comma-separated country codes that may receive a code, e.g. 234,1
+      # Identity checks (NIN/BVN). Empty = simulated in beta, switched off in production.
+      IDENTITY_PROVIDER: ${IDENTITY_PROVIDER:-}          # dojah
+      DOJAH_ENV: ${DOJAH_ENV:-}
+      DOJAH_APP_ID: ${DOJAH_APP_ID:-}
+      DOJAH_SECRET_KEY: ${DOJAH_SECRET_KEY:-}
+      # Production only: references to real approvals. The server will not start in production without one of the first two.
+      CBN_LICENCE_REF: ${CBN_LICENCE_REF:-}
+      SPONSOR_BANK_REF: ${SPONSOR_BANK_REF:-}
+      LICENCE_LINE: ${LICENCE_LINE:-}
+      # Production needs its own database file, e.g. /data/howfar-live.db. The demo one is refused.
+      HOWFAR_DB: ${HOWFAR_DB:-/data/howfar.db}
     volumes: [ "howfar-data:/data" ]
     expose: [ "8080" ]
   caddy:

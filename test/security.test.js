@@ -101,7 +101,7 @@ test('Identity uploads are rate limited per account', async () => {
 });
 
 test('Production config: device binding on, no wildcard CORS', () => {
-  const c = loadConfig({ STAGE: 'production', IDENTITY_HASH_PEPPER: 'p', OPS_TOKEN: 't', PAYMENTS_PROVIDER: 'flutterwave', FLW_SECRET_KEY: 'k', FLW_SECRET_HASH: 'h', SPONSOR_BANK_REF: 'x' });
+  const c = loadConfig({ STAGE: 'production', IDENTITY_HASH_PEPPER: 'p', OPS_TOKEN: 't', PAYMENTS_PROVIDER: 'flutterwave', FLW_SECRET_KEY: 'k', FLW_SECRET_HASH: 'h', SPONSOR_BANK_REF: 'x', SMS_PROVIDER: 'termii', TERMII_API_KEY: 'k' });
   assert.equal(c.requireDevice, true);
   assert.ok(!c.corsOrigins.includes('*'));
 });

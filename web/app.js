@@ -355,12 +355,13 @@ function receiveScreen() {
   const w = wallet(S.cur) || S.wallets[0]; const d = w.account_details;
   const labels = { bank_name: 'Bank', bank_code: 'Bank code', account_number: 'Account number', account_name: 'Account name', routing_number: 'Routing number', sort_code: 'Sort code', iban: 'IBAN', bic: 'BIC', swift: 'SWIFT', paybill: 'Paybill', account: 'Account', merchant_id: 'Merchant ID' };
   return h('div.screen', topbar('Receive money'), currencyPicker(w.currency, (c) => { S.cur = c; render(); }),
-    h('div.card', h('div.row.between', h('strong', `${w.flag} ${w.currency} account`), h('span.badge', d.rail)), h('div.divider'),
-      Object.entries(d).filter(([k, v]) => k !== 'rail' && v).map(([k, v]) => h('div.kv', h('span', labels[k] || k), h('button', { style: { background: 'none', border: 0, padding: 0, textAlign: 'right' }, onclick: () => copy(String(v), labels[k] + ' copied') }, h('span.row', { style: { gap: '6px' } }, String(v), icon('copy', 14)))))),
-    h('p.muted.small', w.currency === 'NGN' ? 'Anyone can pay this account from any Nigerian bank app. It lands in seconds.' : `Share these details with clients, employers or platforms abroad. They pay you like a local ${w.currency} account, no SWIFT fees on your side.`),
-    h('button.btn.ghost', { onclick: () => copy(Object.entries(d).filter(([k]) => k !== 'rail').map(([k, v]) => `${labels[k] || k}: ${v}`).join('\n'), 'Details copied') }, icon('copy', 18), 'Copy all details'),
-    h('h3', 'Sandbox'),
-    h('button.btn.ghost', { onclick: (e) => withBusy(e.currentTarget, async () => {
+    h('div.card', h('div.row.between', h('strong', `${w.flag} ${w.currency} account`), h('span.badge', d ? d.rail : 'Not set up')), h('div.divider'),
+      !d ? h('p.muted.small', w.currency === 'NGN' ? 'Get your own account number, then anyone can pay you from any Nigerian bank app.' : `${w.currency} account details are not available yet.`) : Object.entries(d).filter(([k, v]) => k !== 'rail' && v).map(([k, v]) => h('div.kv', h('span', labels[k] || k), h('button', { style: { background: 'none', border: 0, padding: 0, textAlign: 'right' }, onclick: () => copy(String(v), labels[k] + ' copied') }, h('span.row', { style: { gap: '6px' } }, String(v), icon('copy', 14)))))),
+    !d && w.currency === 'NGN' ? h('button.btn', { onclick: () => go('autopay') }, 'Get my account number') : null,
+    d && h('p.muted.small', w.currency === 'NGN' ? 'Anyone can pay this account from any Nigerian bank app. It lands in seconds.' : `Share these details with clients, employers or platforms abroad. They pay you like a local ${w.currency} account, no SWIFT fees on your side.`),
+    d && h('button.btn.ghost', { onclick: () => copy(Object.entries(d).filter(([k]) => k !== 'rail').map(([k, v]) => `${labels[k] || k}: ${v}`).join('\n'), 'Details copied') }, icon('copy', 18), 'Copy all details'),
+    S.meta?.sandbox && h('h3', 'Sandbox'),
+    S.meta?.sandbox && h('button.btn.ghost', { onclick: (e) => withBusy(e.currentTarget, async () => {
       const amount = w.currency === 'NGN' ? 25_000_00 : 250 * 10 ** dec(w.currency);
       await api('POST', '/v1/sandbox/inbound', { currency: w.currency, amount, sender_name: w.currency === 'NGN' ? 'Chidi Eze' : 'Upwork Global Inc.' });
       await loadAll(); toast(`Received ${money(amount, w.currency)}`); render();

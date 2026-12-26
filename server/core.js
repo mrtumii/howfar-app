@@ -7,6 +7,8 @@ const { MoneyError, CURRENCIES, factor, format } = require('./money');
 const sha256 = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 const SESSION_TTL = 30 * 24 * 3600_000;
 const OTP_TTL = 5 * 60_000;
+// Seeded demo accounts (server/seed.js). 0800 numbers are toll-free lines, so no real phone can own one.
+const DEMO_IDENTIFIER = /^\+2348000000\d{3}$|@example\.com$/;
 
 // CBN tiered KYC (NGN minor units). Non-NGN activity is converted at mid rate before checking.
 const TIERS = {
@@ -41,16 +43,19 @@ class Core {
       throw new MoneyError('rate_limited', 'Too many codes requested. Try again in a few minutes.', 429);
     }
     // Sandbox uses a fixed code so testers and store reviewers can sign in. Production sends a random code by SMS/email.
-    const code = this.ctx.config.sandbox ? this.ctx.config.otpSandboxCode : String(crypto.randomInt(0, 1e6)).padStart(6, '0');
+    const real = this.ctx.config.smsOtp && !(this.ctx.config.sandbox && DEMO_IDENTIFIER.test(value));
+    if (real && kind !== 'phone') throw new MoneyError('phone_required', 'Sign in with your phone number. Codes by email are not available yet.');
+    if (real && !this.ctx.config.smsPrefixes.some(p => value.startsWith('+' + p))) throw new MoneyError('country_unavailable', 'Sign-in codes are not available for this country yet', 403);
+    const code = !real ? this.ctx.config.otpSandboxCode : String(crypto.randomInt(0, 1e6)).padStart(6, '0');
     const windowStart = prev && t - prev.window_start < 10 * 60_000 ? prev.window_start : t;
     const sent = prev && windowStart === prev.window_start ? prev.sent_count + 1 : 1;
     this.db.run('INSERT OR REPLACE INTO otps (identifier, code_hash, expires_at, attempts, sent_count, window_start) VALUES (?,?,?,?,?,?)',
       value, sha256(value + ':' + code), t + OTP_TTL, 0, sent, windowStart);
-    if (!this.ctx.config.sandbox) {
+    if (real) {
       try { await this.ctx.notifier.sendOtp(kind, value, code); }
       catch (e) { this.ctx.log('otp send failed', e.message); throw new MoneyError('otp_send_failed', 'We could not send your code. Try again.', 503); }
     }
-    return { channel: kind, destination: kind === 'phone' ? value.replace(/(\+\d{3})\d+(\d{4})/, '$1 ••• $2') : value.replace(/^(.{2}).*(@.*)$/, '$1••••$2'), expires_in: OTP_TTL / 1000, sandbox_hint: this.ctx.config.sandbox ? 'Sandbox code is ' + code : undefined };
+    return { channel: kind, destination: kind === 'phone' ? value.replace(/(\+\d{3})\d+(\d{4})/, '$1 ••• $2') : value.replace(/^(.{2}).*(@.*)$/, '$1••••$2'), expires_in: OTP_TTL / 1000, sandbox_hint: !real ? 'Sandbox code is ' + code : undefined };
   }
 
   verifyOtp(identifier, code, profile = {}, device = null) {

@@ -464,12 +464,15 @@ class Products {
       this.db.run('INSERT INTO bill_payments (id, user_id, category, biller_code, item_code, item_name, customer, customer_name, amount, fee, status, txn_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         bid, user.id, category, item.biller_code, item.item_code, item.name, v.customer, v.customer_name || null, amt, item.fee, 'processing', t.id, now(), now());
     });
+    // Store the provider's reference before paying: after a crash the worker must requery the real purchase, not refund an unknown id.
+    if (this.billsProvider.requestId) this.db.run('UPDATE bill_payments SET provider_ref = ?, settle_at = ? WHERE id = ?', this.billsProvider.requestId(bid, this.db.one('SELECT created_at FROM bill_payments WHERE id = ?', bid).created_at), now() + 60_000, bid);
     try {
       const r = await this.billsProvider.payBill({ ref: bid, item, customer: v.customer, amount: amt, phone: user.phone, createdAt: this.db.one('SELECT created_at FROM bill_payments WHERE id = ?', bid).created_at });
       this.db.run('UPDATE bill_payments SET provider_ref = ?, token = ?, units = ?, settle_at = ? WHERE id = ?', r.provider_ref, r.token || null, r.units || null, now() + 30_000, bid);
       if (r.status === 'successful') this.db.tx(() => this.settleBill(this.db.one('SELECT * FROM bill_payments WHERE id = ?', bid)));
       else if (r.status === 'failed') this.db.tx(() => this.reverseBill(this.db.one('SELECT * FROM bill_payments WHERE id = ?', bid), 'Biller rejected the payment'));
     } catch (e) {
+      this.ctx.log('bill payment refused', bid, e.message);     // e.g. low VTpass wallet, product not whitelisted: staff must fix
       if (!e.retryable) this.db.tx(() => this.reverseBill(this.db.one('SELECT * FROM bill_payments WHERE id = ?', bid), 'Biller rejected the payment'));
       else this.db.run('UPDATE bill_payments SET settle_at = ? WHERE id = ?', now() + 30_000, bid);
     }

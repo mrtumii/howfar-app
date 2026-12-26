@@ -101,7 +101,7 @@ test('cooling-off: repaying in full within 3 days waives the interest', async ()
 });
 
 test('production: regulated features switch off without licence references, and the server refuses to boot without a fund holder', () => {
-  const live = { STAGE: 'production', IDENTITY_HASH_PEPPER: 'p', OPS_TOKEN: 't', PAYMENTS_PROVIDER: 'flutterwave', FLW_SECRET_KEY: 'k', FLW_SECRET_HASH: 'h' };
+  const live = { STAGE: 'production', IDENTITY_HASH_PEPPER: 'p', OPS_TOKEN: 't', PAYMENTS_PROVIDER: 'flutterwave', FLW_SECRET_KEY: 'k', FLW_SECRET_HASH: 'h', BILLS_PROVIDER: 'flutterwave', SMS_PROVIDER: 'termii', TERMII_API_KEY: 'k' };
   assert.throws(() => loadConfig(live), /CBN_LICENCE_REF or SPONSOR_BANK_REF/);
   const c = loadConfig({ ...live, SPONSOR_BANK_REF: 'Partner MFB agreement 2026-11' });
   assert.deepEqual(c.features, { agents: false, loans: false, ajo: false, bills: true });

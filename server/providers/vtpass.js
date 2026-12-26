@@ -27,6 +27,9 @@ function lagosStamp(d = new Date()) {
   return `${t.getUTCFullYear()}${p(t.getUTCMonth() + 1)}${p(t.getUTCDate())}${p(t.getUTCHours())}${p(t.getUTCMinutes())}`;
 }
 
+// https://vtpass.com/documentation/response-codes/ . Codes not listed here or in parse() mean "pending", as VTpass asks.
+const REFUSED = new Set(['010', '011', '012', '013', '017', '018', '019', '021', '022', '023', '024', '027', '028', '030', '031', '032', '034', '035', '085', '087']);
+
 class VTpassProvider {
   constructor({ env = process.env, fetchImpl, clock = () => new Date() } = {}) {
     this.name = 'vtpass'; this.env = env; this.clock = clock;
@@ -63,7 +66,7 @@ class VTpassProvider {
   async validateBill(item, customer) {
     const { serviceID, variation } = unpack(item.item_code);
     const c = String(customer || '').replace(/\s/g, '');
-    if (/-data$/.test(serviceID) || NETWORKS.some(([s]) => s === serviceID)) {
+    if (/-data$/.test(serviceID) || serviceID === 'showmax' || NETWORKS.some(([s]) => s === serviceID)) {
       // Phone numbers are not verified by VTpass; check the format and let the network confirm on delivery.
       return /^(\+?234|0)\d{10}$/.test(c) ? { valid: true, customer_name: null, customer: c.replace(/^\+?234/, '0') } : { valid: false, reason: 'Enter a valid phone number' };
     }
@@ -78,7 +81,8 @@ class VTpassProvider {
     const { serviceID, variation } = unpack(item.item_code);
     const request_id = this.requestId(ref, createdAt);
     const isAirtime = NETWORKS.some(([s]) => s === serviceID);
-    const body = { request_id, serviceID, amount: amount / 100, phone: String(phone || customer).replace(/^\+?234/, '0') };
+    const body = { request_id, serviceID, amount: amount / 100, phone: String(isAirtime ? customer : phone || customer).replace(/^\+?234/, '0') };
+    // For airtime VTpass credits `phone`, so it must be the number the customer typed, not the payer's own.
     if (!isAirtime) { body.billersCode = customer; body.variation_code = variation; }
     if (/^(dstv|gotv|startimes)$/.test(serviceID)) body.subscription_type = 'change';
     let r;
@@ -91,10 +95,12 @@ class VTpassProvider {
     const token = r.purchased_code || r.token || r.mainToken || tx.token || null;
     const units = r.units || r.mainTokenUnits || null;
     const s = String(tx.status || '').toLowerCase();
-    if (r.code === '000' && s === 'delivered') return { provider_ref: request_id, status: 'successful', token: token ? String(token).replace(/^Token\s*:\s*/i, '') : null, units: units ? `${units} kWh` : null };
+    if (r.code === '000' && s === 'delivered') return { provider_ref: request_id, status: 'successful', token: token ? String(token).replace(/^Token\s*:\s*/i, '') : null, units: units ? (/kwh/i.test(units) ? String(units) : `${units} kWh`) : null };
     if (r.code === '000' && s === 'failed') return { provider_ref: request_id, status: 'failed' };
     if (['016', '040', '091'].includes(r.code)) return { provider_ref: request_id, status: 'failed' };
-    if (['011', '012', '013', '017', '018', '019', '087'].includes(r.code)) throw new ProviderError('vtpass', r.response_description || `VTpass code ${r.code}`, { retryable: false, body: r });
+    // Refused before anything was bought (bad request, account, IP or product settings). On /pay this refunds the customer;
+    // on /requery it describes the requery call itself, so the worker keeps the bill open and asks again.
+    if (REFUSED.has(r.code)) throw new ProviderError('vtpass', r.response_description || `VTpass code ${r.code}`, { retryable: false, body: r });
     return { provider_ref: request_id, status: 'pending' };
   }
   async verifyBill(ref) {
