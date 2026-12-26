@@ -20,4 +20,4 @@ Not covered: real provider sandboxes. A refund Paystack marks "failed" is listed
 
 Known: in earlier runs this script timed out twice. One was tapping "Back to Howfar" early, which lost the order (fixed). The other was a
 missing bills screen after a run under load. It was not reproduced; two weak-network faults that could cause it are fixed (app settings
-are retried, and a dropped request no longer signs the customer out). The script has passed 12 runs in a row since the first fix.
+are retried, and a dropped request no longer signs the customer out). The script has passed 11 runs in a row since then, 1 of them with those last two fixes in.
