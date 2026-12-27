@@ -11,7 +11,7 @@ fs.writeFileSync(path.join(out, 'config.js'), `window.HOWFAR_CONFIG = ${JSON.str
 // Native WebViews ignore server CSP headers, so ship an equivalent meta CSP restricted to the API host.
 for (const f of ['index.html', 'checkout.html', 'pay.html', 'return.html']) {
   const p = path.join(out, f); let html = fs.readFileSync(p, 'utf8');
-  const csp = `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src ${new URL(api).origin}; base-uri 'none'`;
+  const csp = `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src ${new URL(api).origin}; base-uri 'none'`;
   html = html.replace('<meta charset="utf-8">', `<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="${csp}">`);
   // Capacitor bridge (injected natively) + plugins used: Browser for hosted payment pages.
   fs.writeFileSync(p, html.replace(/src="\//g, 'src="./').replace(/href="\//g, 'href="./'));

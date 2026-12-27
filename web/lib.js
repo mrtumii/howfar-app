@@ -28,18 +28,62 @@
     try { let d = localStorage.getItem('hf_device'); if (!d) { d = pre + uuid().replace(/-/g, ''); localStorage.setItem('hf_device', d); } return d; }
     catch { return pre + uuid().replace(/-/g, ''); }
   })();
-  async function api(method, path, body, { idem = false, auth = true, headers = {} } = {}) {
+  // Money requests carry an idempotency key, so asking twice moves money once. The key belongs to one request: the same
+  // details sent again after a lost reply reuse it, changed details get a new one, and a clear answer (yes or no) retires it.
+  // idem: the form's own state object, or true for a one-tap action (remembered for 2 minutes).
+  const formKeys = new WeakMap(), tapKeys = new Map();
+  function idemKey(idem, method, path, body) {
+    const { pin, ...rest } = body || {}, what = `${method} ${path} ${JSON.stringify(rest)}`;
+    const store = typeof idem === 'object' ? { get: () => formKeys.get(idem), set: v => formKeys.set(idem, v), del: () => formKeys.delete(idem) }
+      : { get: () => tapKeys.get(what), set: v => tapKeys.set(what, v), del: () => tapKeys.delete(what) };
+    let k = store.get();
+    if (!k || k.what !== what || (idem === true && Date.now() - k.at > 120_000)) store.set(k = { what, key: uuid(), at: Date.now() });
+    return { key: k.key, done: () => { if (store.get() === k) store.del(); } };
+  }
+  const WAIT = { GET: 15_000, POST: 25_000, PATCH: 25_000 };
+  const net = (up) => window.dispatchEvent(new CustomEvent('hf:net', { detail: up }));
+  const netError = (msg, code) => Object.assign(new Error(msg), { code });
+  async function api(method, path, body, { idem = false, auth = true, headers = {}, wait } = {}) {
     const h = { 'content-type': 'application/json', 'x-howfar-device': device, ...headers };
     const t = token.get();
     if (auth && t) h.authorization = 'Bearer ' + t;
-    if (idem) h['idempotency-key'] = typeof idem === 'string' ? idem : uuid();
-    let res;
-    try { res = await fetch((window.HOWFAR_CONFIG?.apiBase || '') + path, { method, headers: h, body: body ? JSON.stringify(body) : undefined }); }
-    catch { const e = new Error('You seem to be offline. Nothing was sent.'); e.code = 'offline'; throw e; }
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) { const e = new Error(json.error?.message || 'Request failed'); e.code = json.error?.code; e.status = res.status; e.data = json.error; throw e; }
+    const k = idem ? idemKey(idem, method, path, body) : null;
+    if (k) h['idempotency-key'] = k.key;
+    if (method !== 'GET' && navigator.onLine === false) { net(false); throw netError('You are offline. Nothing was sent.', 'offline'); }
+    // Photos of an ID or a face are large, so they get longer than everything else.
+    wait ||= path.startsWith('/v1/identity/') ? 120_000 : WAIT[method] || 25_000;
+    let res, json;
+    for (let tries = method === 'GET' ? 2 : 1; ; ) {
+      const stop = new AbortController(), timer = setTimeout(() => stop.abort(), wait);
+      try {
+        res = await fetch((window.HOWFAR_CONFIG?.apiBase || '') + path, { method, headers: h, body: body ? JSON.stringify(body) : undefined, signal: stop.signal });
+        json = await res.json().catch((e) => { if (e instanceof SyntaxError) return {}; throw e; });
+        net(true); break;
+      } catch {
+        // A read that failed at once is worth one more go. One that timed out is not: the customer has waited long enough.
+        if (--tries && !stop.signal.aborted) { await new Promise(r => setTimeout(r, 600)); continue; }
+        // The request may have arrived even though the answer did not, so never claim that nothing was sent.
+        net(false);
+        throw netError(method === 'GET' ? 'No connection to Howfar. Check your signal and try again.'
+          : k ? 'The connection dropped before we got an answer. Tap again to finish. It will not be done twice.'
+          : 'The connection dropped before we got an answer. Check your signal and try again.', 'offline');
+      } finally { clearTimeout(timer); }
+    }
+    // 503 is our own "we did nothing"; any other 5xx leaves the outcome open, so the key is kept for the next try.
+    if (k && (res.status < 500 || json.error?.code === 'provider_unavailable')) k.done();
+    if (!res.ok) {
+      const e = netError(json.error?.message || (res.status >= 500 ? 'Howfar is not answering right now. Try again in a minute.' : 'Request failed'), json.error?.code);
+      e.status = res.status; e.data = json.error;
+      if (res.status === 401 && e.code === 'unauthorized' && auth && t && token.get() === t) window.dispatchEvent(new Event('hf:signedout'));
+      throw e;
+    }
     return json;
   }
+  // Things that are safe to show again at once on the next open. Never balances.
+  const store = {
+    get(k) { try { return JSON.parse(localStorage.getItem('hf_' + k)); } catch { return null; } },
+    set(k, v) { try { v == null ? localStorage.removeItem('hf_' + k) : localStorage.setItem('hf_' + k, JSON.stringify(v)); } catch {} }
+  };
 
   // h('div.card#id', { onclick, style, ... }, children...)
   function h(sel, attrs, ...kids) {
@@ -90,5 +134,5 @@
   const eta = (sec) => sec <= 0 ? 'Instant' : sec < 60 ? 'Seconds' : sec < 3600 ? `~${Math.round(sec / 60)} min` : sec < 86400 ? `~${Math.round(sec / 3600)} hours` : `${Math.round(sec / 86400)}–${Math.round(sec / 86400) + 1} days`;
   // In the native app, external pages (hosted card payment, provider redirects) open in the system browser.
   const openExternal = (url) => { const B = window.Capacitor?.Plugins?.Browser; if (B) B.open({ url }); else window.location.href = url; };
-  window.HF = { openExternal, api, h, icon, money, toMinor, dec, SYM, FLAG, token, uuid, ago, eta };
+  window.HF = { openExternal, api, h, icon, money, toMinor, dec, SYM, FLAG, token, store, uuid, ago, eta };
 })();

@@ -1,6 +1,6 @@
 'use strict';
 /* Howfar mobile web app (PWA). Talks only to the Howfar API; holds no provider keys. */
-const { api, h, icon, money, toMinor, FLAG, token, ago, eta, uuid, dec } = HF;
+const { api, h, icon, money, toMinor, FLAG, token, store, ago, eta, dec } = HF;
 const app = document.getElementById('app');
 
 const S = {
@@ -30,8 +30,8 @@ const FIELD = {
 // ---------- utilities ----------
 function toast(msg, bad = false) {
   document.querySelectorAll('.toast').forEach(t => t.remove());
-  const t = h('div.toast' + (bad ? '.bad' : ''), { role: 'status' }, msg);
-  document.body.append(t); setTimeout(() => t.remove(), 3200);
+  const t = h('div.toast' + (bad ? '.bad' : ''), { role: bad ? 'alert' : 'status' }, msg);
+  document.body.append(t); setTimeout(() => t.remove(), bad ? Math.max(3200, String(msg).length * 75) : 3200);
 }
 function go(path) { if (location.hash === '#/' + path) render(); else location.hash = '#/' + path; }
 function route() { const p = (location.hash || '#/home').slice(2).split('/'); return { name: p[0] || 'home', arg: p[1] }; }
@@ -40,9 +40,10 @@ function every(ms, fn) { S.timers.push(setInterval(fn, ms)); }
 async function withBusy(btn, fn) {
   if (btn.disabled) return;
   const label = [...btn.childNodes]; btn.disabled = true; btn.replaceChildren(h('span.spinner'));
+  const slow = setTimeout(() => toast('Still waiting for an answer. Your network looks slow, please keep the app open.'), 7000);
   try { return await fn(); }
-  catch (e) { toast(e.message, true); if (e.code === 'limit_new_phone' && S.user?.limits?.new_phone?.can_confirm !== false) setTimeout(() => openConfirmPhone(), 400); throw e; }
-  finally { if (btn.isConnected) { btn.disabled = false; btn.replaceChildren(...label); } }
+  catch (e) { toast(e.message, true); if (e.code === 'limit_new_phone' && S.user?.limits?.new_phone?.can_confirm !== false) setTimeout(() => openConfirmPhone(), 400); }
+  finally { clearTimeout(slow); if (btn.isConnected) { btn.disabled = false; btn.replaceChildren(...label); } }
 }
 const quiet = (p) => p.catch(() => {});
 function sheet(build, { onClose } = {}) {
@@ -86,10 +87,15 @@ function askPin(title = 'Enter your PIN', sub) {
 // ---------- data ----------
 const billsOnly = () => S.meta?.features?.wallet === false;
 // The app's settings decide which screens exist, so a dropped request on a weak network must not leave them unknown.
-const loadMeta = async () => { for (let i = 0; !S.meta && i < 3; i++) { if (i) await new Promise(r => setTimeout(r, 800 * i)); S.meta = await api('GET', '/v1/meta', null, { auth: false }).catch(() => null); } return S.meta; };
+const loadMeta = async () => { const m = await api('GET', '/v1/meta', null, { auth: false }).catch(() => null); if (m) { S.meta = m; store.set('meta', m); } return m; };
 async function loadAll() {
   if (!S.meta && !await loadMeta()) throw new Error('We could not reach Howfar. Check your connection and try again.');
-  if (billsOnly()) { [S.user, S.notif] = await Promise.all([api('GET', '/v1/me'), api('GET', '/v1/notifications')]); S.wallets = []; S.activity = []; S.holds = []; return; }
+  if (billsOnly()) {
+    [S.user, S.notif] = await Promise.all([api('GET', '/v1/me'), api('GET', '/v1/notifications')]); S.wallets = []; S.activity = []; S.holds = [];
+    // With no wallet there is no balance to go stale, so the next open can start on the buy screen without waiting.
+    store.set('me', S.user); return;
+  }
+  store.set('me', null);
   const [me, w, act, n, hl] = await Promise.all([api('GET', '/v1/me'), api('GET', '/v1/wallets'), api('GET', '/v1/activity?limit=30'), api('GET', '/v1/notifications'), api('GET', '/v1/holds').catch(() => ({ data: [] }))]);
   S.user = me; S.wallets = w.wallets; S.totalNgn = w.total_ngn; S.activity = act.data; S.notif = n; S.holds = hl.data;
   if (!wallet(S.cur)) S.cur = S.wallets[0]?.currency || 'NGN';
@@ -101,9 +107,10 @@ async function refreshLight() {
     const changed = JSON.stringify(w.wallets) !== JSON.stringify(S.wallets) || n.unread !== S.notif.unread || JSON.stringify(hl.data) !== JSON.stringify(S.holds);
     S.wallets = w.wallets; S.totalNgn = w.total_ngn; S.activity = act.data; S.notif = n; S.holds = hl.data;
     return changed;
-  } catch (e) { if (e.status === 401) signOut(); return false; }
+  } catch { return false; }
 }
-function signOut() { quiet(api('POST', '/v1/auth/logout')); token.set(null); S.user = null; S.auth = { step: 'id', mode: 'phone', identifier: '' }; render(); }
+function forget() { token.set(null); store.set('me', null); S.user = null; S.orders = null; S.bill = null; }
+function signOut() { quiet(api('POST', '/v1/auth/logout')); forget(); S.auth = { step: 'id', mode: 'phone', identifier: '' }; render(); }
 
 // ---------- auth ----------
 function authScreen() {
@@ -118,7 +125,7 @@ function authScreen() {
   }) }, cp.c);
   return h('div.screen',
     h('div.row', { style: { marginBottom: '34px' } }, h('img.logo', { src: 'icon.svg', alt: '' }), h('strong', { style: { fontSize: '19px' } }, 'Howfar'), h('span.grow'), S.meta?.sandbox ? h('span.chip', 'SANDBOX') : null),
-    S.meta ? null : h('div.banner', { style: { marginBottom: '16px' } }, icon('bolt', 18), h('span', 'Howfar is getting ready to launch. Sign-in opens as soon as our service is live.')),
+    S.metaFailed ? h('div.banner', { style: { marginBottom: '16px' } }, icon('bolt', 18), h('div.grow', h('span', 'We cannot reach Howfar. Check your signal. ')), h('button.btn.small.ghost', { style: { width: 'auto' }, onclick: () => start() }, 'Try again')) : null,
     h('h1', cp.t), h('p.muted', { style: { marginTop: 0 } }, cp.s),
     h('div.row', { style: { margin: '18px 0' } }, Object.keys(COPY).map(l => h('button.chip' + (S.lang === l ? '.on' : ''), { onclick: () => { S.lang = l; render(); } }, { EN: 'English', HA: 'Hausa', YO: 'Yorùbá', IG: 'Igbo' }[l]))),
     h('div.seg', h('button' + (a.mode === 'phone' ? '.on' : ''), { onclick: () => { a.mode = 'phone'; render(); } }, 'Phone'), h('button' + (a.mode === 'email' ? '.on' : ''), { onclick: () => { a.mode = 'email'; render(); } }, 'Email')),
@@ -132,15 +139,22 @@ function otpScreen() {
   const a = S.auth; const boxes = [];
   const submit = async () => {
     const code = boxes.map(b => b.value).join('');
-    if (code.length !== 6) return;
+    if (code.length !== 6 || a.checking) return;
+    a.checking = true; note.replaceChildren(h('span.spinner'), ' Checking your code');
     try {
       const r = await api('POST', '/v1/auth/otp:verify', { identifier: a.identifier, code }, { auth: false });
       token.set(r.token);
       await loadAll();
-      if (!S.user.has_pin && !billsOnly()) { a.step = 'pin'; a.isNew = r.is_new; render(); }
+      a.checking = false;
+      if (needsPin()) { a.isNew = r.is_new; render(); }
       else { go('home'); render(); if (r.new_phone?.can_confirm) setTimeout(() => openConfirmPhone(), 300); }
-    } catch (e) { toast(e.message, true); boxes.forEach(b => (b.value = '')); boxes[0].focus(); }
+    } catch (e) {
+      a.checking = false; toast(e.message, true);
+      if (token.get()) { S.loadError = e.message; return render(); }          // the code was right, only loading the account failed
+      note.replaceChildren(); boxes.forEach(b => (b.value = '')); boxes[0].focus();
+    }
   };
+  const note = h('p.small.muted.row', { role: 'status', style: { minHeight: '20px' } });
   for (let i = 0; i < 6; i++) boxes.push(h('input', { inputmode: 'numeric', maxlength: 1, autocomplete: i === 0 ? 'one-time-code' : 'off', 'aria-label': 'Digit ' + (i + 1),
     oninput: (e) => {
       const v = e.target.value.replace(/\D/g, '');
@@ -151,7 +165,7 @@ function otpScreen() {
   setTimeout(() => boxes[0].focus(), 50);
   return h('div.screen', topbar('', { back: () => { a.step = 'id'; render(); } }),
     h('h1', 'Enter the code'), h('p.muted', `Sent to ${a.sent?.destination || a.identifier}. ${a.sent?.sandbox_hint || ''}`),
-    h('div.otp', boxes),
+    h('div.otp', boxes), note,
     h('button.btn.ghost', { onclick: async (e) => withBusy(e.currentTarget, async () => { a.sent = await api('POST', '/v1/auth/otp:request', { identifier: a.identifier }, { auth: false }); toast('New code sent'); }) }, 'Resend code'));
 }
 function pinSetupScreen() {
@@ -375,7 +389,15 @@ function receiveScreen() {
 }
 
 // ---------- QR / Howtag ----------
+// The QR library is a quarter of the app's code and one screen uses it, so it loads when that screen opens.
+let qrLib;
+const loadQr = () => qrLib ||= new Promise((ok, no) => { const s = h('script', { src: 'qr.js', onload: ok, onerror: () => { qrLib = null; s.remove(); no(new Error('No connection to Howfar. Check your signal and try again.')); } }); document.head.append(s); });
 function qrScreen() {
+  if (typeof qrcode === 'undefined') {
+    const box = h('div', h('div.empty', h('span.spinner')));
+    loadQr().then(() => { if (box.isConnected) render(); }, e => box.replaceChildren(retryBox(e, render)));
+    return h('div.screen', topbar('Scan & pay'), box);
+  }
   const payload = `howfar://pay?to=@${S.user.handle}`;
   const qr = qrcode(0, 'M'); qr.addData(payload); qr.make();
   const n = qr.getModuleCount(); const ns = 'http://www.w3.org/2000/svg';
@@ -407,7 +429,7 @@ function sendHowfar(st) {
     const amount = toMinor(st.amount, ccy); if (!amount) throw new Error('Enter an amount');
     const who = st.found || await api('GET', '/v1/recipients/lookup?to=' + encodeURIComponent(st.to || ''));
     const pin = await askPin('Approve transfer', `${money(amount, ccy)} to ${who.name}`); if (!pin) return;
-    const t = await api('POST', '/v1/p2p', { to: st.to, amount, currency: ccy, note: st.note, pin }, { idem: st.idem ||= uuid() });
+    const t = await api('POST', '/v1/p2p', { to: st.to, amount, currency: ccy, note: st.note, pin }, { idem: st });
     S.send = null; await loadAll();
     success('Sent to ' + who.name, money(amount, ccy), [kv('Fee', 'Free'), kv('Arrived', 'Instantly'), kv('Reference', t.id)]);
   }) }, 'Send');
@@ -482,7 +504,7 @@ function sendAbroad(st) {
     const btn = h('button.btn', { onclick: () => withBusy(btn, async () => {
       const pin = await askPin('Approve transfer', `${money(o.total_debit, o.source_currency)} to ${ben.name}`); if (!pin) return;
       try {
-        const t = await api('POST', '/v1/transfers', { rail: o.rail, source_currency: o.source_currency, dest_currency: o.dest_currency, amount: o.send_amount, fx_quote_id: o.fx_quote_id, beneficiary: { ...ben, country: st.country }, pin }, { idem: st.idem ||= uuid() });
+        const t = await api('POST', '/v1/transfers', { rail: o.rail, source_currency: o.source_currency, dest_currency: o.dest_currency, amount: o.send_amount, fx_quote_id: o.fx_quote_id, beneficiary: { ...ben, country: st.country }, pin }, { idem: st });
         S.send = null; S.bens = null; await loadAll(); go('transfer/' + t.id);
       } catch (e) {
         if (e.code === 'quote_expired') { st.step = 'amount'; render(); throw new Error('The rate lock expired. Compare again for a fresh rate.'); }
@@ -702,7 +724,7 @@ function billsProfileScreen() {
     h('h3', 'Account'), h('div.list',
       row('sparkle', 'Light / dark theme', null, () => { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'light' ? 'dark' : 'light'; try { localStorage.setItem('hf_theme', r.dataset.theme); } catch {} }),
       row('close', 'Close my account', 'Deletes your profile', () => sheet((close) => [h('h2', 'Close account permanently?'), h('p.muted.small', 'Your profile is deleted. Purchase records are kept as the law requires.'),
-        h('button.btn.danger', { onclick: (e) => withBusy(e.currentTarget, async () => { await api('POST', '/v1/me/close', {}); close(); token.set(null); S.user = null; toast('Your account is closed'); render(); }) }, 'Close my account'), h('button.btn.ghost', { onclick: close }, 'Keep it')])),
+        h('button.btn.danger', { onclick: (e) => withBusy(e.currentTarget, async () => { await api('POST', '/v1/me/close', {}); close(); forget(); toast('Your account is closed'); render(); }) }, 'Close my account'), h('button.btn.ghost', { onclick: close }, 'Keep it')])),
       row('out', 'Sign out', null, signOut)));
 }
 function profileScreen() {
@@ -726,7 +748,7 @@ function profileScreen() {
       h('button.item', { onclick: () => { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'light' ? 'dark' : 'light'; try { localStorage.setItem('hf_theme', r.dataset.theme); } catch {} } }, h('div.avatar', icon('sparkle', 18)), h('div.grow', h('strong', 'Light / dark theme')), icon('chev', 18)),
       h('button.item', { onclick: async () => {
         const pin = await askPin('Close account permanently?', 'Your profile is deleted. Transaction records are kept as the law requires.'); if (!pin) return;
-        try { await api('POST', '/v1/me/close', { pin }); token.set(null); S.user = null; toast('Your account is closed'); render(); }
+        try { await api('POST', '/v1/me/close', { pin }); forget(); toast('Your account is closed'); render(); }
         catch (e) { toast(e.message, true); }
       } }, h('div.avatar', icon('close', 18)), h('div.grow', h('strong', 'Close my account'), h('div.faint.small', 'Deletes your profile. Balances must be zero first.')), icon('chev', 18)),
       h('button.item', { onclick: signOut }, h('div.avatar', icon('out', 18)), h('div.grow', h('strong', 'Sign out'), h('div.faint.small', 'Your money stays safe on the server')), icon('chev', 18))));
@@ -817,7 +839,8 @@ const TABS = [['home', 'home', 'Home'], ['send', 'send', 'Send'], ['activity', '
 function render() {
   clearTimers();
   document.querySelectorAll('.scrim').forEach(s => s.remove());
-  if (!token.get() || !S.user || S.auth.step === 'pin') { app.replaceChildren(authScreen()); return; }
+  if (!token.get() || S.auth.step === 'pin') { app.replaceChildren(authScreen()); return; }
+  if (!S.user) { app.replaceChildren(waitingScreen()); return; }
   const r = route();
   const screens = { ...window.HFApp.screens, home: homeScreen, add: addScreen, receive: receiveScreen, send: sendScreen, exchange: exchangeScreen, activity: activityScreen, transfer: () => transferScreen(r.arg), cards: cardsScreen, vaults: vaultsScreen, verify: verifyScreen, consents: consentsScreen, profile: profileScreen, business: businessScreen, notifications: notificationsScreen, qr: qrScreen, rates: ratesScreen };
   if (billsOnly()) {
@@ -832,12 +855,56 @@ function render() {
   app.replaceChildren(screen, h('nav.tabbar', TABS.map(([k, ic, label]) => h('button' + (r.name === k ? '.on' : ''), { onclick: () => { if (k === 'send') S.send = null; go(k); }, 'aria-label': label }, icon(ic, 22), label))));
   window.scrollTo(0, 0);
 }
-window.HFApp = { toast, go, render, sheet, kv, askPin, withBusy, success, topbar, statusBadge, every, loadAll, state: S, screens: { rates: () => ratesScreen() } };
+window.HFApp = { retryBox, toast, go, render, sheet, kv, askPin, withBusy, success, topbar, statusBadge, every, loadAll, state: S, screens: { rates: () => ratesScreen() } };
 window.addEventListener('hashchange', render);
-(async function boot() {
+window.addEventListener('hf:signedout', () => { forget(); S.auth = { step: 'id', mode: 'phone', identifier: '' }; render(); toast('Please sign in again.', true); });
+
+// ---------- start-up ----------
+// A failed load always says so and offers the next step.
+function retryBox(e, again) { return h('div.empty', h('p', { style: { margin: '0 0 12px' } }, e.message), h('button.btn.ghost', { onclick: again }, 'Try again')); }
+// Signed in, but the account has not loaded: never show this customer the sign-in screen.
+function waitingScreen() {
+  const brand = h('div.row', { style: { marginBottom: '34px' } }, h('img.logo', { src: 'icon.svg', alt: '' }), h('strong', { style: { fontSize: '19px' } }, 'Howfar'));
+  if (!S.loadError) return h('div.screen', brand, h('div.empty', h('span.spinner')));
+  return h('div.screen', brand, h('h2', 'No connection right now'), h('p.muted', 'You are still signed in. ' + S.loadError),
+    h('button.btn', { onclick: () => start() }, 'Try again'), h('p.faint.small', 'We also try again by ourselves when your signal comes back.'));
+}
+const needsPin = () => !S.user.has_pin && !billsOnly() && !!(S.auth.step = 'pin');
+let starting = null;
+const start = () => starting ||= (async () => {
+  const feats = () => JSON.stringify(S.meta?.features), had = S.meta && feats(), who = S.user?.phone, signedIn = !!token.get(), wasDown = !!S.metaFailed;
+  if (!S.user && S.loadError) { S.loadError = null; render(); }
+  const meta = loadMeta();
+  const load = async () => { try { if (!S.meta) await meta; await loadAll(); needsPin(); S.loadError = null; } catch (e) { S.loadError = e.message; } };
+  if (signedIn) await load();
+  S.metaFailed = !await meta && !S.meta;
+  const switched = had && had !== feats();
+  if (switched && token.get()) await load();             // wallet switched on or off since the last visit
+  // Repaint only when something on screen depends on it, and never under someone's fingers.
+  if (signedIn ? !S.user || switched || S.user.phone !== who : !token.get() && S.auth.step === 'id' && !typing() && (switched || !had || wasDown !== S.metaFailed)) render();
+})().finally(() => { starting = null; });
+const typing = () => document.activeElement?.matches?.('input, textarea');
+// While Howfar cannot be reached, say so on every screen and keep trying, so nobody has to guess or restart the app.
+let netbar = null;
+window.addEventListener('hf:net', (e) => {
+  if (e.detail === !netbar) return;
+  if (e.detail) { netbar.remove(); netbar = null; document.documentElement.classList.remove('no-net'); if (S.loadError || S.metaFailed) start(); return; }
+  document.body.append(netbar = h('div.netbar', { role: 'status' }, 'No connection. Trying again…')); document.documentElement.classList.add('no-net');
+  const ping = () => netbar && setTimeout(async () => { if (!document.hidden) await quiet(api('GET', '/v1/health', null, { auth: false })); ping(); }, 5000); ping();
+});
+
+function boot() {
   try { const t = localStorage.getItem('hf_theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
-  if ('serviceWorker' in navigator && !window.Capacitor) navigator.serviceWorker.register('sw.js').catch(() => {});
-  await loadMeta();
-  if (token.get()) { try { await loadAll(); } catch (e) { if (e.status === 401) token.set(null); else toast(e.message, true); } }
-  render();
-})();
+  if ('serviceWorker' in navigator && !window.Capacitor) {
+    // A new version takes over on the next open, or at once if nobody has touched this one yet.
+    let touched = false; const had = !!navigator.serviceWorker.controller;
+    for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => (touched = true), { once: true, capture: true });
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !touched) location.reload(); });
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+  S.meta = store.get('meta');
+  if (token.get() && billsOnly()) S.user = store.get('me');
+  render(); start();
+}
+// Signed in, the first screen may live in one of the files loaded after this one. The sign-in screen does not, so it need not wait.
+if (token.get() && document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();

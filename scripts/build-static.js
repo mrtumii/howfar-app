@@ -17,7 +17,8 @@ fs.cpSync(path.join(root, 'web'), path.join(out, 'app'), { recursive: true });
 const cfg = (extra) => `window.HOWFAR_CONFIG = ${JSON.stringify({ apiBase: api, ...extra })};\n`;
 fs.writeFileSync(path.join(out, 'config.js'), cfg({ appPath: '/app/' }));
 fs.writeFileSync(path.join(out, 'app', 'config.js'), cfg({ appPath: '/app/' }));
-const csp = `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' ${api}; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
+require('./stamp-shell').stamp(path.join(out, 'app'));                      // config.js differs per host, so the version does too
+const csp = `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' ${api}; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
 fs.writeFileSync(path.join(out, '_headers'), `/*
   Content-Security-Policy: ${csp}
   X-Content-Type-Options: nosniff

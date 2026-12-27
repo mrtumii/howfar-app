@@ -1,3 +1,8 @@
+/* Inter (OFL, see fonts/OFL.txt), cut to the letters English, Hausa, Yoruba and Igbo need. Served by us, so nothing waits on
+   another company's server. "optional": on a slow line the first visit uses the phone's own font instead of waiting or jumping. */
+@font-face { font-family: Inter; src: url(fonts/inter-a.woff2) format('woff2'); font-weight: 400 700; font-display: optional; unicode-range: U+0020-007E, U+00A0-00FF, U+2013-2026, U+20AC, U+2212; }
+@font-face { font-family: Inter; src: url(fonts/inter-b.woff2) format('woff2'); font-weight: 400 700; font-display: optional; unicode-range: U+0100-0257, U+1E62-1E63, U+20A6, U+20B5, U+20B9; }
+@font-face { font-family: Inter; src: url(fonts/inter-c.woff2) format('woff2'); font-weight: 400 700; font-display: optional; unicode-range: U+0300-0323, U+1EB8-1EE5; }
 :root {
   --bg: #120f26; --surface: #171a2b; --surface-2: #1f2337; --surface-3: #282d45; --line: #2c3150; --line-2: #3a4066;
   --text: #ecedf3; --text-2: #a7abc3; --text-3: #737896; --accent: #9184d9; --accent-2: #b5abfc; --accent-ink: #120f26;
@@ -164,3 +169,6 @@ button.item:disabled { opacity: .55; cursor: not-allowed; }
 .card.hold { border: 1px solid var(--warn); margin-top: 12px; }
 .card.hold h4 { margin: 12px 0 2px; font-size: 13px; }
 .card.hold p { margin: 0; }
+
+.no-net #app { padding-top: 22px; }
+.netbar { position: fixed; top: 0; left: 0; right: 0; z-index: 50; padding: max(6px, env(safe-area-inset-top)) 12px 6px; text-align: center; font-size: 12.5px; font-weight: 600; background: var(--warn); color: #120f26; }
