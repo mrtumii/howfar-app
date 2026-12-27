@@ -147,7 +147,7 @@ function buildRoutes(ctx) {
       sandbox: ctx.config.sandbox, features: ctx.config.features, licence_line: ctx.config.licenceLine, lender: ctx.config.lender,
       providers: Object.fromEntries(['payments', 'funding', 'bills', 'identity', 'bureau', 'directDebit'].map(k => [k, ctx.providers[k].name])),
       // Publishable key only (pk_…): lets the app open Paystack's own checkout with an access_code. Never the secret key.
-      paystack_public_key: ctx.providers.byName('paystack')?.publicKey || null
+      paystack_public_key: ctx.providers.byName('paystack')?.publicKey || null, sms_texts: ctx.notifier.texts
     })),
     route('GET', '/v1/fx/rates', 'none', (req) => {
       const base = (req.query.base || 'USD').toUpperCase();
@@ -336,7 +336,7 @@ function buildRoutes(ctx) {
     route('GET', '/v1/ops/trial-balance', 'ops', () => ledger.trialBalance()),
     route('GET', '/v1/ops/agents', 'ops', () => ({ data: ctx.products.pendingAgents() })),
     route('POST', '/v1/ops/agents/{id}', 'ops', (req, p) => ctx.products.approveAgent(p.id, req.body.decision === 'approve' ? 'approve' : 'reject')),
-    route('GET', '/v1/ops/readiness', 'ops', () => ({ stage: ctx.config.stage, sms: ctx.notifier.name, support_alerts: ctx.support.alertsOn, features: ctx.config.features, licence_gaps: ctx.config.licenceGaps, providers: Object.fromEntries(['payments', 'funding', 'bills', 'identity', 'bureau', 'directDebit'].map(k => [k, ctx.providers[k].name])) })),
+    route('GET', '/v1/ops/readiness', 'ops', () => ({ stage: ctx.config.stage, sms: ctx.notifier.name, sms_texts: ctx.notifier.texts, support_alerts: ctx.support.alertsOn, features: ctx.config.features, licence_gaps: ctx.config.licenceGaps, providers: Object.fromEntries(['payments', 'funding', 'bills', 'identity', 'bureau', 'directDebit'].map(k => [k, ctx.providers[k].name])) })),
     route('GET', '/v1/ops/stuck-transfers', 'ops', () => ({ data: pay.stuckTransfers() })),
     route('GET', '/v1/ops/support', 'ops', (req) => ({ data: ctx.support.queue({ status: req.query?.status }), stats: ctx.support.stats() })),
     route('GET', '/v1/ops/support/{id}', 'ops', (req, p) => ctx.support.caseForOps(p.id)),
