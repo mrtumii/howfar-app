@@ -32,6 +32,7 @@ services:
       TERMII_SENDER_ID: ${TERMII_SENDER_ID:-Howfar}      # must be approved by Termii
       TERMII_CHANNEL: ${TERMII_CHANNEL:-dnd}             # dnd (Termii must activate it) | generic
       SMS_ALLOWED_PREFIXES: ${SMS_ALLOWED_PREFIXES:-234}  # comma-separated country codes that may receive a code, e.g. 234,1
+      SUPPORT_ALERT_PHONES: ${SUPPORT_ALERT_PHONES:-}    # who is texted when a customer asks for help, e.g. 2348030000000,15150000000
       # Identity checks (NIN/BVN). Empty = simulated in beta, switched off in production.
       IDENTITY_PROVIDER: ${IDENTITY_PROVIDER:-}          # dojah
       DOJAH_ENV: ${DOJAH_ENV:-}

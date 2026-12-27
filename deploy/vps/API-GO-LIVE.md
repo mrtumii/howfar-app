@@ -60,6 +60,11 @@ Test numbers: airtime and data succeed only for 08011111111; prepaid meter 11111
 Any other number fails in the VTpass sandbox, and the customer is refunded.
 Termii has no sandbox here: each code sent to a real number is a real, paid SMS. The demo account keeps code 123456.
 
+### Texts when a customer needs help
+Set `SUPPORT_ALERT_PHONES` to the numbers of the people on duty (country code first, commas between). They get a text when a request
+comes in (at most one every 5 minutes) and again when a promised reply time is missed. Empty = nobody is texted. Needs Termii on.
+Customers get a text when a person replies, unless they have the app open. Each text is a paid SMS.
+
 ## 9. If the site answers 502
 Caddy is up but the API container is not. Docker Manager → howfar-api → Logs → `api`. The last lines name the setting that is
 wrong, for example a live key in test mode, or a missing key.

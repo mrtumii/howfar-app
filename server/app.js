@@ -68,6 +68,8 @@ function loadConfig(env = process.env) {
     transferDelayAfterMs: Number(env.TRANSFER_DELAY_AFTER_MS ?? 15 * 60_000),
     supportReplyMoneyMs: Number(env.SUPPORT_REPLY_MONEY_MIN ?? 120) * 60_000,
     supportReplyOtherMs: Number(env.SUPPORT_REPLY_OTHER_MIN ?? 480) * 60_000,
+    // Who is texted when a customer asks for help or a reply is late. Comma-separated, with country code.
+    supportAlertPhones: (env.SUPPORT_ALERT_PHONES || '').split(',').map(s => s.replace(/[^\d]/g, '')).filter(Boolean).map(s => '+' + s),
     // complaints.md #3: a person decides on every held transfer within this window, or it escalates to a team lead.
     holdDecideMs: Number(env.HOLD_DECIDE_MIN ?? 60) * 60_000,
     // complaints.md #4: an unconfirmed new phone can send this much (kobo) for this many hours, or full limits after a selfie.
@@ -334,7 +336,7 @@ function buildRoutes(ctx) {
     route('GET', '/v1/ops/trial-balance', 'ops', () => ledger.trialBalance()),
     route('GET', '/v1/ops/agents', 'ops', () => ({ data: ctx.products.pendingAgents() })),
     route('POST', '/v1/ops/agents/{id}', 'ops', (req, p) => ctx.products.approveAgent(p.id, req.body.decision === 'approve' ? 'approve' : 'reject')),
-    route('GET', '/v1/ops/readiness', 'ops', () => ({ stage: ctx.config.stage, sms: ctx.notifier.name, features: ctx.config.features, licence_gaps: ctx.config.licenceGaps, providers: Object.fromEntries(['payments', 'funding', 'bills', 'identity', 'bureau', 'directDebit'].map(k => [k, ctx.providers[k].name])) })),
+    route('GET', '/v1/ops/readiness', 'ops', () => ({ stage: ctx.config.stage, sms: ctx.notifier.name, support_alerts: ctx.support.alertsOn, features: ctx.config.features, licence_gaps: ctx.config.licenceGaps, providers: Object.fromEntries(['payments', 'funding', 'bills', 'identity', 'bureau', 'directDebit'].map(k => [k, ctx.providers[k].name])) })),
     route('GET', '/v1/ops/stuck-transfers', 'ops', () => ({ data: pay.stuckTransfers() })),
     route('GET', '/v1/ops/support', 'ops', (req) => ({ data: ctx.support.queue({ status: req.query?.status }), stats: ctx.support.stats() })),
     route('GET', '/v1/ops/support/{id}', 'ops', (req, p) => ctx.support.caseForOps(p.id)),
