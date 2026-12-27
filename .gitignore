@@ -7,3 +7,4 @@ mobile/www/
 *.jks
 *.keystore
 *.p12
+runs/.last-failed

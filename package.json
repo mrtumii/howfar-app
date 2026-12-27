@@ -8,6 +8,10 @@
   "scripts": {
     "start": "node --no-warnings server/index.js",
     "dev": "HOWFAR_DB=:memory: node --no-warnings server/index.js",
-    "test": "node --no-warnings --test test/*.test.js"
+    "test": "node --no-warnings --test test/*.test.js",
+    "context": "node scripts/fleet.js context",
+    "lessons": "node scripts/fleet.js lessons",
+    "retest": "node --no-warnings scripts/fleet.js retest",
+    "replay": "node scripts/fleet.js replay"
   }
 }
