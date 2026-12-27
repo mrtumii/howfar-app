@@ -40,7 +40,7 @@ async function newPhone(phone, nin, { kyc = true } = {}) {
 test.before(async () => {
   const config = { ...loadConfig({ STAGE: 'sandbox' }), settlementDelayMs: 0, publicUrl: 'http://test' };
   ctx = createContext({ config, dbFile: ':memory:', provider: new SandboxProvider({ timeScale: 0 }), frozenFx: true, log: () => {} });
-  ctx.notifier = { name: 'spy', async sendOtp() {}, async sendText(to, text) { sms.push({ to, text }); } };
+  ctx.notifier = { name: 'spy', texts: true, async sendOtp() {}, async sendText(to, text) { sms.push({ to, text }); } };
   server = createServer(ctx);
   await new Promise(r => server.listen(0, r));
   base = 'http://127.0.0.1:' + server.address().port;

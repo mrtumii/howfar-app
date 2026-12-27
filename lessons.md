@@ -6,6 +6,7 @@ Newest first. Read your own section before you start, and the builder and tester
 ## builder
 
 - 2026-12-27: a rule the harness enforces beats a rule the agent has to remember.
+- 2026-12-27: a shared sender ID is approved for one kind of message, so check what else the code sends through it.
 - 2026-12-27: never tell a customer that something happened unless the code does it.
 - 2026-12-27: a reused idempotency key must follow the details, or changing the amount locks the customer out.
 - 2026-12-26: a payment page can succeed after we stop waiting for it, so re-check a paid charge even after it expired.
@@ -32,6 +33,7 @@ Newest first. Read your own section before you start, and the builder and tester
 ## tester
 
 - 2026-12-27: a rule the harness enforces beats a rule the agent has to remember.
+- 2026-12-27: a shared sender ID is approved for one kind of message, so check what else the code sends through it.
 - 2026-12-27: never tell a customer that something happened unless the code does it.
 - 2026-12-27: a reused idempotency key must follow the details, or changing the amount locks the customer out.
 - 2026-12-26: a payment page can succeed after we stop waiting for it, so re-check a paid charge even after it expired.
