@@ -273,7 +273,7 @@ function openConfirmPhone() {
   const forgot = h('label.row.small', { style: { gap: '8px', margin: '10px 0' } }, h('input', { type: 'checkbox', onchange: (e) => (st.forgot = e.target.checked) }), "I forgot my PIN: set a new one after the selfie");
   sheet((close) => [
     h('h2', "Confirm it's you"),
-    h('p.muted.small', `This is a new phone, so it can send up to ${money(np?.limit_ngn ?? 2_000_000, 'NGN')} for now. Confirm it's you for your full limits straight away. We match your selfie to the photo on the BVN or NIN on your account. Your old phone will be signed out and we text your number.`),
+    h('p.muted.small', `This is a new phone, so it can send up to ${money(np?.limit_ngn ?? 2_000_000, 'NGN')} for now. Confirm it's you for your full limits straight away. We match your selfie to the photo on the BVN or NIN on your account. Your old phone will be signed out${S.meta?.sms_texts ? ' and we text your number' : ''}.`),
     h('div.row', { style: { gap: '8px', margin: '10px 0' } }, pick('nin'), pick('bvn')),
     h('label.field', h('span', 'Number'), num), cam,
     h('button.btn.ghost', { onclick: () => cam.click() }, icon('user', 18), label), forgot,

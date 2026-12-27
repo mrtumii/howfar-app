@@ -27,7 +27,7 @@ CREATE INDEX IF NOT EXISTS support_messages_case ON support_messages(case_id, cr
 class Support {
   constructor(ctx) { this.ctx = ctx; this.db = ctx.db; this.core = ctx.core; this.db.exec(SCHEMA); this.waiting = 0; this.alertedAt = 0; }
   // ---- texts ----
-  get alertsOn() { return this.ctx.notifier?.name !== 'none' && !!this.ctx.config.supportAlertPhones?.length; }
+  get alertsOn() { return !!this.ctx.notifier?.texts && !!this.ctx.config.supportAlertPhones?.length; }
   text(to, msg) { this.ctx.notifier.sendText(to, msg).catch(e => this.ctx.log('support sms failed', e.message)); }
   // Texts the people on duty. Never says who the customer is or what they wrote: that stays behind the staff sign-in.
   alertTeam(msg) { if (this.alertsOn) for (const p of this.ctx.config.supportAlertPhones) this.text(p, `Howfar support: ${msg} Open ${this.ctx.config.publicUrl}/staff/`); }
@@ -40,7 +40,7 @@ class Support {
   }
   // A reply nobody sees is no reply. Someone who has the app open right now sees it there, so they get no text.
   textCustomer(c, who, resolved) {
-    if (this.ctx.notifier?.name === 'none') return;
+    if (!this.ctx.notifier?.texts) return;
     const u = this.db.one('SELECT phone, email FROM users WHERE id = ?', c.user_id);
     if (!u?.phone || !this.core.canText(u)) return;
     if (this.db.one('SELECT MAX(last_seen) t FROM devices WHERE user_id = ? AND revoked_at IS NULL', c.user_id)?.t > now() - 2 * 60_000) return;

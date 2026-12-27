@@ -1,7 +1,7 @@
 // App-shell cache for the web app (served under /app/). The app opens from the phone at once, even with no signal, and a new
 // version is fetched behind it. API calls always go to the network: balances and orders must never be served stale.
 // The version below is a hash of the shell files. After changing any of them run: node scripts/stamp-shell.js  (npm test checks it)
-const SHELL = 'howfar-shell-d98045e49bb1';
+const SHELL = 'howfar-shell-510ad6c9d330';
 const FILES = ['./', 'styles.css', 'lib.js', 'app.js', 'products.js', 'support.js', 'hosted-checkout.js', 'config.js', 'icon.svg', 'manifest.webmanifest', 'fonts/inter-a.woff2', 'fonts/inter-b.woff2', 'fonts/inter-c.woff2'];
 const SCOPE = new URL('./', location.href).pathname;
 // All files or none, so a dropped connection can never leave half of one version and half of another. no-cache: ask the server whether

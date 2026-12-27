@@ -64,6 +64,8 @@ Termii has no sandbox here: each code sent to a real number is a real, paid SMS.
 Set `SUPPORT_ALERT_PHONES` to the numbers of the people on duty (country code first, commas between). They get a text when a request
 comes in (at most one every 5 minutes) and again when a promised reply time is missed. Empty = nobody is texted. Needs Termii on.
 Customers get a text when a person replies, unless they have the app open. Each text is a paid SMS.
+While `TERMII_SENDER_ID` is `OE Alert` or `N-Alert` (Termii's shared IDs, for codes only) none of these texts are sent, nor is the "new phone"
+notice. They start by themselves once the sender is your own approved ID, such as `Howfar`.
 
 ## 9. If the site answers 502
 Caddy is up but the API container is not. Docker Manager → howfar-api → Logs → `api`. The last lines name the setting that is

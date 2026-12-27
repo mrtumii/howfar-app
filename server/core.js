@@ -185,7 +185,7 @@ class Core {
     const msg = `Your Howfar account is now on a new phone${new_pin != null ? ' with a new PIN' : ''}.${others.length ? ` ${others.length === 1 ? 'Your old phone was' : others.length + ' other phones were'} signed out.` : ''} Not you? Open Howfar and tap Get help.`;
     this.notify(user.id, 'security', 'New phone confirmed', msg, null);
     const u = this.db.one('SELECT phone FROM users WHERE id = ?', user.id);
-    if (u.phone && this.ctx.notifier.sendText) this.ctx.notifier.sendText(u.phone, msg).catch(e => this.ctx.log('security sms failed', e.message));
+    if (u.phone && this.ctx.notifier.texts) this.ctx.notifier.sendText(u.phone, msg).catch(e => this.ctx.log('security sms failed', e.message));
     return { ok: true, signed_out: others.length, pin_reset: new_pin != null, limits: this.limits(this.db.one('SELECT * FROM users WHERE id = ?', user.id)) };
   }
 
