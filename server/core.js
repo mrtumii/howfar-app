@@ -34,6 +34,9 @@ function normaliseIdentifier(raw) {
 class Core {
   constructor(ctx) { this.ctx = ctx; this.db = ctx.db; }
 
+  // Texts go only to real customers in the countries we serve, never to the demo accounts.
+  canText(u) { return !!u.phone && !(this.ctx.config.sandbox && DEMO_IDENTIFIER.test(u.phone)) && this.ctx.config.smsPrefixes.some(p => u.phone.startsWith('+' + p)); }
+
   // ---------- OTP ----------
   async requestOtp(identifier) {
     const { kind, value } = normaliseIdentifier(identifier);

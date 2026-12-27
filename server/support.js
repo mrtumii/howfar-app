@@ -13,7 +13,7 @@ const TOPICS = {
   other: { label: 'Something else', money: false }
 };
 const REF_KINDS = { transfer: 'transfers', bill: 'bill_payments', charge: 'charges', txn: 'transactions' };
-const MAX_OPEN = 5, MAX_BODY = 2000;
+const MAX_OPEN = 5, MAX_BODY = 2000, ALERT_GAP = 5 * 60_000;
 const lagosTime = ms => new Date(ms).toLocaleString('en-GB', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }) + ' WAT';
 
 const SCHEMA = `
@@ -25,7 +25,27 @@ CREATE TABLE IF NOT EXISTS support_messages (id TEXT PRIMARY KEY, case_id TEXT N
 CREATE INDEX IF NOT EXISTS support_messages_case ON support_messages(case_id, created_at);`;
 
 class Support {
-  constructor(ctx) { this.ctx = ctx; this.db = ctx.db; this.core = ctx.core; this.db.exec(SCHEMA); }
+  constructor(ctx) { this.ctx = ctx; this.db = ctx.db; this.core = ctx.core; this.db.exec(SCHEMA); this.waiting = 0; this.alertedAt = 0; }
+  // ---- texts ----
+  get alertsOn() { return this.ctx.notifier?.name !== 'none' && !!this.ctx.config.supportAlertPhones?.length; }
+  text(to, msg) { this.ctx.notifier.sendText(to, msg).catch(e => this.ctx.log('support sms failed', e.message)); }
+  // Texts the people on duty. Never says who the customer is or what they wrote: that stays behind the staff sign-in.
+  alertTeam(msg) { if (this.alertsOn) for (const p of this.ctx.config.supportAlertPhones) this.text(p, `Howfar support: ${msg} Open ${this.ctx.config.publicUrl}/staff/`); }
+  // At most one text in 5 minutes for new requests, so a busy hour or a prankster cannot run up the SMS bill.
+  flushAlerts(t = now()) {
+    if (!this.waiting || t - this.alertedAt < ALERT_GAP) return;
+    const n = this.waiting; this.waiting = 0; this.alertedAt = t;
+    const next = this.db.one("SELECT number, topic, reply_by FROM support_cases WHERE status = 'open' ORDER BY reply_by LIMIT 1");
+    if (next) this.alertTeam(`${n === 1 ? 'a customer is' : n + ' customers are'} waiting. First: ${next.number}, ${TOPICS[next.topic]?.label}, reply by ${lagosTime(next.reply_by)}.`);
+  }
+  // A reply nobody sees is no reply. Someone who has the app open right now sees it there, so they get no text.
+  textCustomer(c, who, resolved) {
+    if (this.ctx.notifier?.name === 'none') return;
+    const u = this.db.one('SELECT phone, email FROM users WHERE id = ?', c.user_id);
+    if (!u?.phone || !this.core.canText(u)) return;
+    if (this.db.one('SELECT MAX(last_seen) t FROM devices WHERE user_id = ? AND revoked_at IS NULL', c.user_id)?.t > now() - 2 * 60_000) return;
+    this.text(u.phone, `Howfar: ${who.slice(0, 40)} ${resolved ? 'closed' : 'replied to'} your request ${c.number}. Open the Howfar app and tap Help to read it. We never ask for your PIN or code.`);
+  }
   replyWindow(topic) {
     const c = this.ctx.config || {};
     return TOPICS[topic].money ? (c.supportReplyMoneyMs ?? 2 * 3600_000) : (c.supportReplyOtherMs ?? 8 * 3600_000);
@@ -60,11 +80,16 @@ class Support {
         (ref ? ' We have attached the transaction, so you do not need to send screenshots or account details.' : '') + ' Never share your PIN or OTP with anyone, including us.', t + 1);
     });
     this.core.notify(user.id, 'support', `Request ${number} received`, `A person will reply by ${lagosTime(replyBy)}.`, cid);
+    this.waiting++; this.flushAlerts();
     return this.view(this.get(cid));
   }
   addMessage(c, author, name, body, at = now()) {
     this.db.run('INSERT INTO support_messages (id, case_id, author, author_name, body, created_at) VALUES (?,?,?,?,?,?)', id('msg'), c.id, author, name, body, at);
-    if (author === 'user' && c.status === 'waiting_on_customer') this.db.run("UPDATE support_cases SET status = 'open', reply_by = ?, updated_at = ? WHERE id = ?", at + this.replyWindow(c.topic), at, c.id);
+    if (author === 'user' && c.status === 'waiting_on_customer') {
+      // Their turn is over and ours starts, with a new deadline that can be missed (and flagged) again.
+      this.db.run("UPDATE support_cases SET status = 'open', reply_by = ?, overdue_at = NULL, updated_at = ? WHERE id = ?", at + this.replyWindow(c.topic), at, c.id);
+      this.waiting++; this.flushAlerts();
+    }
     else this.db.run('UPDATE support_cases SET updated_at = ? WHERE id = ?', at, c.id);
   }
   get(caseId) { return this.db.one('SELECT * FROM support_cases WHERE id = ?', caseId); }
@@ -117,17 +142,22 @@ class Support {
     });
     this.core.audit('ops:' + who, resolve ? 'support.resolve' : 'support.reply', c.id, {});
     this.core.notify(c.user_id, 'support', resolve ? `Request ${c.number} resolved` : `Reply on ${c.number}`, text.slice(0, 140), c.id);
+    this.textCustomer(c, who, resolve);
     return this.view(this.get(c.id));
   }
   // Worker: flag cases nobody answered in time, once, and tell the user plainly.
   tick() {
+    this.flushAlerts();
+    const late = [];
     for (const c of this.db.all("SELECT * FROM support_cases WHERE status = 'open' AND overdue_at IS NULL AND reply_by <= ? LIMIT 50", now())) {
       const t = now();
       this.db.run('UPDATE support_cases SET overdue_at = ?, updated_at = ? WHERE id = ?', t, t, c.id);
       this.db.run('INSERT INTO support_messages (id, case_id, author, author_name, body, created_at) VALUES (?,?,?,?,?,?)', id('msg'), c.id, 'system', 'Howfar',
-        'We are late replying, sorry. Your request has been moved to the front of the queue and a team lead has been alerted.', t);
+        'We are late replying, sorry. Your request is now at the front of the queue' + (this.alertsOn ? ' and we have texted the team again.' : '.'), t);
+      late.push(c.number);
       this.ctx.log('support case overdue', c.number);
     }
+    if (late.length) this.alertTeam(`LATE. ${late.slice(0, 3).join(', ')}${late.length > 3 ? ` and ${late.length - 3} more` : ''} passed the promised reply time.`);
   }
   stats() {
     const r = this.db.one("SELECT COUNT(*) total, SUM(CASE WHEN first_reply_at IS NOT NULL AND first_reply_at <= reply_by THEN 1 ELSE 0 END) on_time, SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) open, SUM(CASE WHEN status = 'open' AND overdue_at IS NOT NULL THEN 1 ELSE 0 END) overdue FROM support_cases");
@@ -138,7 +168,7 @@ class Support {
     const ref = c.ref_kind && c.ref_id ? { kind: c.ref_kind, id: c.ref_id } : null;
     const promise = c.status === 'resolved' ? 'Resolved.'
       : c.status === 'waiting_on_customer' ? `${c.owner} replied. Reply here if you still need help.`
-      : c.overdue_at ? 'We are late replying. A team lead has been alerted.'
+      : c.overdue_at ? 'We are late replying, sorry. Your request is at the front of the queue.'
       : `A person will reply by ${lagosTime(c.reply_by)}.`;
     const out = { id: c.id, number: c.number, topic: c.topic, topic_label: TOPICS[c.topic]?.label, status: c.status, owner: c.owner, ref,
       reply_by: new Date(c.reply_by).toISOString(), overdue: !!c.overdue_at && c.status === 'open', promise,
