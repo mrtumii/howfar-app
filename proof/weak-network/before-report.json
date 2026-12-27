@@ -1,0 +1,64 @@
+{
+ "ms_and_kb": {
+  "first_open_something_visible": 6332,
+  "first_open_can_type": 6419,
+  "first_open_kb": 307,
+  "open_again_ready_to_buy": 6428,
+  "open_again_kb": 217,
+  "tab_back_to_airtime": 837,
+  "tab_data_second_time": 837,
+  "silent_line_answer": null
+ },
+ "checks": [
+  {
+   "pass": false,
+   "name": "opened with no signal: still signed in, and told the truth",
+   "note": ""
+  },
+  {
+   "pass": false,
+   "name": "reply lost: does not claim nothing was sent",
+   "note": "You seem to be offline. Nothing was sent."
+  },
+  {
+   "pass": true,
+   "name": "trying again: one order, one checkout",
+   "note": "1 checkout"
+  },
+  {
+   "pass": false,
+   "name": "changed the amount after a lost reply: gets the new amount",
+   "note": ""
+  },
+  {
+   "pass": false,
+   "name": "payment page was down, then back: trying again works",
+   "note": "Buy airtime and pay bills Airtime Data Electricity Cable TV Provider / plan MTN "
+  },
+  {
+   "pass": false,
+   "name": "silent line: the app answers instead of spinning for ever",
+   "note": "still spinning after 27 s"
+  },
+  {
+   "pass": false,
+   "name": "list failed: \"Try again\" loads it",
+   "note": ""
+  },
+  {
+   "pass": true,
+   "name": "360x800: nothing wider than the screen",
+   "note": ""
+  },
+  {
+   "pass": false,
+   "name": "android: no page errors",
+   "note": "Error: You seem to be offline. Nothing was sent.\n    at api (http://127.0.0.1:37667/app/lib.js:38:23)\n    at async http://127.0.0.1:37667/app/products.js:29:21\n    at async withBusy (http://127.0.0.1:37667/app/app.js:43:16) | Error: You seem to be offline. Nothing was sent.\n    at api (http://127.0.0.1:37667/app/lib.js:38:23)\n    at async http://127.0.0.1:37667/app/products.js:29:21\n    at async withBusy (http://127.0.0.1:37667/app/app.js:43:16) | Error: This Idempotency-Key was used with a different request\n    at api (http://127.0.0.1:37667/app/lib.js:40:30)\n    at async http://127.0.0.1:37667/app/products.js:29:21\n    at async withBusy (http://127.0.0.1:37667/app/app.js:43:16) | Error: This Idempotency-Key was used with a different request\n    at api (http://127.0.0.1:37667/app/lib.js:40:30)\n    at async http://127.0.0.1:37667/app/products.js:29:21\n    at async withBusy (http://127.0.0.1:37667/app/app.js:43:16) | Error: This Idempotency-Key was used with a different request\n    at api (http://127.0.0.1:37667/app/lib.js:40:30)\n    at async http://127.0.0.1:37667/app/products.js:29:21\n    at async withBusy (http://127.0.0.1:37667/app/app.js:43:16)"
+  },
+  {
+   "pass": true,
+   "name": "iphone: signs in and can buy, no page errors",
+   "note": ""
+  }
+ ]
+}

@@ -1,17 +1,24 @@
 'use strict';
 /* Screens for bills, loans, Ajo circles and the agent network. Loaded after app.js and registered into SCREENS. */
 (() => {
-  const { api, h, icon, money, toMinor, ago, uuid } = HF;
-  const { toast, go, render, sheet, kv, askPin, withBusy, success, topbar, statusBadge, every, loadAll, state: S } = window.HFApp;
+  const { api, h, icon, money, toMinor, ago, store } = HF;
+  const { retryBox, toast, go, render, sheet, kv, askPin, withBusy, success, topbar, statusBadge, every, loadAll, state: S } = window.HFApp;
 
   // ---------------- Bills ----------------
   const CATS = [['airtime', 'Airtime', 'bolt'], ['data', 'Data', 'globe'], ['electricity', 'Electricity', 'sparkle'], ['tv', 'Cable TV', 'card']];
   const item_code_of = b => b.item_code || (b.category === 'electricity' && /prepaid/i.test(b.item) ? 'PREPAID' : '');
+  // Product lists are shown at once from the last visit and refreshed behind it. The server prices every order itself, and the
+  // customer sees that price before paying, so an old list can never charge an old price. With a wallet the PIN sheet shows
+  // the price from this list, so there it is kept only for as long as the server keeps its own copy.
+  const FRESH = 10 * 60_000, lists = {}, noWallet = () => S.meta?.features?.wallet === false;
+  const listFor = (cat) => { const l = lists[cat] ||= noWallet() ? store.get('items_' + cat) : null; return l && (noWallet() || Date.now() - l.at < FRESH) ? l : null; };
+  const fetchList = async (cat) => { const r = await api('GET', `/v1/bills/${cat}/items`); lists[cat] = { at: Date.now(), data: r.data }; if (noWallet()) store.set('items_' + cat, lists[cat]); return lists[cat]; };
   function billsScreen() {
     const st = S.bill ||= { cat: 'airtime' };
     const box = h('div', h('div.empty', h('span.spinner')));
-    api('GET', `/v1/bills/${st.cat}/items`).then(r => {
-      st.items = r.data; if (!st.item || !r.data.find(i => i.item_code === st.item)) st.item = r.data[0]?.item_code;
+    const paint = (r) => {
+      if (!r.data.length) return box.replaceChildren(retryBox(new Error('Nothing to buy here right now. The provider may be having trouble.'), refresh));
+      if (!st.item || !r.data.find(i => i.item_code === st.item)) st.item = r.data[0]?.item_code;
       const item = r.data.find(i => i.item_code === st.item);
       const cust = h('input.input', { value: st.customer || (st.cat === 'airtime' || st.cat === 'data' ? (S.user.phone || '').replace('+234', '0') : ''), inputmode: 'numeric', placeholder: item?.label, oninput: (e) => { st.customer = e.target.value; st.validated = null; } });
       st.customer = cust.value;
@@ -19,31 +26,41 @@
       const who = h('div.small', { style: { minHeight: '18px', margin: '-4px 0 10px' } });
       const check = async () => {
         if (!cust.value) return;
-        try { const v = await api('POST', `/v1/bills/${st.cat}/validate`, { item_code: st.item, customer: cust.value }); who.replaceChildren(v.valid ? h('span.good', '✓ ' + (v.customer_name || 'Number confirmed')) : h('span.bad', v.reason)); }
+        try { const v = await api('POST', `/v1/bills/${st.cat}/validate`, { item_code: st.item, customer: cust.value }); who.replaceChildren(v.valid ? h('span.good', '✓ ' + (v.customer_name || 'Looks like a valid number. Check it is the right one.')) : h('span.bad', v.reason)); }
         catch (e) { who.replaceChildren(h('span.bad', e.message)); }
       };
       cust.addEventListener('blur', check);
       const btn = h('button.btn', { onclick: () => withBusy(btn, async () => {
         const amount = item.amount || toMinor(st.amount, 'NGN'); if (!amount) throw new Error('Enter an amount');
         if (S.meta?.features?.wallet === false) {
-          const o = await api('POST', '/v1/bills/orders', { category: st.cat, item_code: st.item, customer: cust.value, amount }, { idem: st.idem ||= uuid() });
-          S.bill = { cat: st.cat }; return go('order/' + o.id);
+          const o = await api('POST', '/v1/bills/orders', { category: st.cat, item_code: st.item, customer: cust.value, amount }, { idem: st });
+          S.bill = { cat: st.cat }; remember(o); fresh = o.id; return go('order/' + o.id);
         }
         const pin = await askPin('Pay bill', `${money(amount + item.fee, 'NGN')} · ${item.name}`); if (!pin) return;
-        const b = await api('POST', '/v1/bills', { category: st.cat, item_code: st.item, customer: cust.value, amount, pin }, { idem: st.idem ||= uuid() });
+        const b = await api('POST', '/v1/bills', { category: st.cat, item_code: st.item, customer: cust.value, amount, pin }, { idem: st });
         S.bill = { cat: st.cat }; await loadAll();
         if (b.status === 'reversed') throw new Error('The biller declined it. You have been refunded in full.');
         success(b.status === 'successful' ? (b.token || !/PREPAID/i.test(item_code_of(b)) ? 'Payment successful' : 'Paid, token on its way') : 'Payment processing', money(b.amount, 'NGN'), [b.status_message ? h('p.small', { style: { margin: '0 0 8px' } }, b.status_message) : null, kv('Product', b.item), kv('Customer', b.customer_name || b.customer), b.fee ? kv('Fee', money(b.fee, 'NGN')) : null,
           b.token ? h('div', { style: { marginTop: '8px' } }, h('div.tiny.faint', 'Meter token'), h('div', { style: { fontSize: '20px', fontWeight: 650, letterSpacing: '.06em' } }, b.token), b.units ? h('div.faint.small', b.units) : null) : null]);
       }) }, S.meta?.features?.wallet === false ? 'Continue' : 'Pay');
       box.replaceChildren(...[ // replaceChildren turns null into the text "null", so drop empty slots
-        h('label.field', h('span', 'Provider / plan'), h('select.input', { onchange: (e) => { st.item = e.target.value; render(); } }, r.data.map(i => h('option', { value: i.item_code, selected: i.item_code === st.item }, i.name + (i.amount ? ' · ' + money(i.amount, 'NGN') : ''))))),
+        h('label.field', h('span', 'Provider / plan'), h('select.input', { onchange: (e) => { st.item = e.target.value; paint(r); box.querySelector('select')?.focus(); } }, r.data.map(i => h('option', { value: i.item_code, selected: i.item_code === st.item }, i.name + (i.amount ? ' · ' + money(i.amount, 'NGN') : ''))))),
         h('label.field', h('span', item?.label || 'Customer'), cust), who,
         item && !item.amount ? h('label.field', h('span', 'Amount'), amt) : null,
         item?.fee ? h('p.faint.small', `Convenience fee ${money(item.fee, 'NGN')}`) : null, btn].filter(Boolean));
-    }).catch(e => box.replaceChildren(h('div.empty', e.message)));
+    };
+    const refresh = () => {
+      const had = listFor(st.cat);
+      if (had) paint(had); else box.replaceChildren(h('div.empty', h('span.spinner')));
+      if (had && Date.now() - had.at < FRESH) return;
+      fetchList(st.cat).then(l => { if (had && JSON.stringify(had.data) === JSON.stringify(l.data)) return;
+        // What was typed is kept in st; put the cursor back too.
+        const at = [...box.querySelectorAll('input, select')].indexOf(document.activeElement); paint(l); if (at >= 0) box.querySelectorAll('input, select')[at]?.focus();
+      }).catch(e => { if (!had) box.replaceChildren(retryBox(e, refresh)); });
+    };
+    refresh();
     const hist = h('div');
-    if (S.meta?.features?.wallet === false) return h('div.screen', topbar('Buy airtime and pay bills', { back: null }), h('div.seg', CATS.map(([k, l]) => h('button' + (st.cat === k ? '.on' : ''), { onclick: () => { S.bill = { cat: k }; render(); } }, l))), box);
+    if (noWallet()) return h('div.screen', topbar('Buy airtime and pay bills', { back: null }), h('div.seg', CATS.map(([k, l]) => h('button' + (st.cat === k ? '.on' : ''), { onclick: () => { S.bill = { cat: k }; render(); } }, l))), box);
     api('GET', '/v1/bills').then(r => r.data.length && hist.replaceChildren(h('h3', 'Recent'), h('div.list', r.data.slice(0, 6).map(b => h('div.item', h('div.avatar', icon('bolt', 18)), h('div.grow', h('strong', b.item), h('div.faint.small', `${b.customer} · ${ago(b.created_at)}${b.token ? ' · token ' + b.token : ''}`), b.status !== 'successful' || (!b.token && b.category === 'electricity') ? h('div.small', { style: { marginTop: '4px' } }, b.status_message) : null), h('div', { style: { textAlign: 'right' } }, h('div.amt', money(b.amount, 'NGN')), b.status !== 'successful' ? statusBadge(b.status) : null)))))).catch(() => {});
     return h('div.screen', topbar('Pay bills'), h('div.seg', CATS.map(([k, l]) => h('button' + (st.cat === k ? '.on' : ''), { onclick: () => { S.bill = { cat: k }; render(); } }, l))), box, hist);
   }
@@ -235,16 +252,22 @@
   // ---------- bills-only mode: one purchase, paid on the payment provider's page ----------
   const ORDER = { awaiting_payment: ['warn', 'Awaiting payment'], processing: ['warn', 'Delivering'], successful: ['good', 'Delivered'], canceled: ['', 'Not paid'], reversed: ['bad', 'Refunding'] };
   const orderBadge = (o) => { const [c, t] = o.refund_status === 'processed' ? ['good', 'Refunded'] : ORDER[o.status] || ['', o.status]; return h('span.badge' + (c ? '.' + c : ''), t); };
+  // Orders already seen are shown at once, then checked with the server.
+  let fresh = null;
+  const known = (id) => (S.orders || []).find(o => o.id === id);
+  const remember = (o) => { S.orders = [o, ...(S.orders || []).filter(x => x.id !== o.id)].sort((a, b) => (a.created_at < b.created_at ? 1 : -1)); };
   function ordersScreen() {
     const box = h('div', h('div.empty', h('span.spinner')));
-    api('GET', '/v1/bills/orders').then(r => box.replaceChildren(r.data.length ? h('div.list', r.data.map(o => h('button.item', { onclick: () => go('order/' + o.id) }, h('div.avatar', icon('bolt', 18)),
-      h('div.grow', h('strong', o.item), h('div.faint.small', `${o.customer} · ${ago(o.created_at)}`)), h('div', { style: { textAlign: 'right' } }, h('div.amt', money(o.amount + o.fee, 'NGN')), orderBadge(o))))) : h('div.card.empty', 'Nothing bought yet.')))
-      .catch(e => box.replaceChildren(h('div.empty', e.message)));
+    const paint = (r) => box.replaceChildren(r.data.length ? h('div.list', r.data.map(o => h('button.item', { onclick: () => go('order/' + o.id) }, h('div.avatar', icon('bolt', 18)),
+      h('div.grow', h('strong', o.item), h('div.faint.small', `${o.customer} · ${ago(o.created_at)}`)), h('div', { style: { textAlign: 'right' } }, h('div.amt', money(o.amount + o.fee, 'NGN')), orderBadge(o))))) : h('div.card.empty', 'Nothing bought yet.'));
+    const load = () => api('GET', '/v1/bills/orders').then(r => { S.orders = r.data; paint(r); }).catch(e => (S.orders ? toast(e.message + ' This list may be out of date.', true) : box.replaceChildren(retryBox(e, load))));
+    if (S.orders) paint({ data: S.orders });
+    load();
     return h('div.screen', topbar('Orders', { back: null }), box);
   }
   function orderScreen(id) {
-    const box = h('div', h('div.empty', h('span.spinner')));
-    let shown = '';
+    const box = h('div', h('div.empty', h('span.spinner'))), stale = h('p.small.warn', { role: 'status', style: { margin: '10px 2px' } });
+    let shown = '', busy = false;
     const paint = (o) => {
       const key = o.status + o.refund_status + o.token + o.status_message; if (key === shown) return; shown = key;
       const paid = !['awaiting_payment', 'canceled'].includes(o.status), brand = S.meta?.providers?.funding === 'paystack' ? 'Paystack' : 'our payment partner';
@@ -257,10 +280,16 @@
         !paid ? h('button.btn.ghost', { onclick: (e) => withBusy(e.currentTarget, async () => { await api('POST', `/v1/charges/${o.charge_id}/verify`); const n = await load(); if (['awaiting_payment', 'canceled'].includes(n.status)) toast('No payment found yet. If you just paid, it can take a minute.'); }) }, 'I have paid, check now') : null,
         h('button.btn.ghost', { onclick: () => window.HFApp.openHelp({ kind: 'bill', id: o.id, label: `${money(o.amount + o.fee, 'NGN')} · ${o.item}` }, 'money_missing') }, 'Get help with this order')].filter(Boolean));
     };
-    const load = async () => { const o = await api('GET', '/v1/bills/orders/' + encodeURIComponent(id)); paint(o); return o; };
-    load().then(o => { if (o.status === 'awaiting_payment') return api('POST', `/v1/charges/${o.charge_id}/verify`).then(load); }).catch(e => { if (!shown) box.replaceChildren(h('div.empty', e.message)); });
+    const load = async () => {
+      if (!busy) busy = api('GET', '/v1/bills/orders/' + encodeURIComponent(id)).finally(() => { busy = false; });    // one question at a time on a slow line
+      try { const o = await busy; remember(o); paint(o); stale.replaceChildren(); return o; }
+      catch (e) { if (shown) stale.replaceChildren('No connection. This is the last status we saw. We keep checking.'); throw e; }
+    };
+    const first = () => load().then(o => { if (o.status === 'awaiting_payment') return api('POST', `/v1/charges/${o.charge_id}/verify`).then(load); }).catch(e => { if (!shown) box.replaceChildren(retryBox(e, () => { box.replaceChildren(h('div.empty', h('span.spinner'))); first(); })); });
+    if (known(id)) paint(known(id));
+    if (fresh === id) fresh = null; else first();       // just created: the server's answer is already on screen
     window.HFApp.every(4000, () => load().catch(() => {}));
-    return h('div.screen', topbar('Order', { back: 'orders' }), box);
+    return h('div.screen', topbar('Order', { back: 'orders' }), stale, box);
   }
 
   Object.assign(window.HFApp.screens, { orders: ordersScreen, order: orderScreen, bills: billsScreen, loans: loansScreen, ajo: ajoScreen, agents: agentsScreen, autopay: autopayScreen });

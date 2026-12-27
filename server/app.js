@@ -3,6 +3,8 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
+const { promisify } = require('node:util');
 const { open } = require('./db');
 const { Ledger } = require('./ledger');
 const { FX } = require('./fx');
@@ -382,7 +384,7 @@ function rateLimiter(limits = RATE) {
   };
 }
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml' };
 const WEB_ROOT = path.join(__dirname, '..', 'web');
 
 function createServer(ctx) {
@@ -392,15 +394,19 @@ function createServer(ctx) {
   return http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     const send = (status, obj, extra = {}) => {
-      const body = JSON.stringify(obj);
-      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', ...SECURITY_HEADERS, ...extra });
+      const body = JSON.stringify(obj), head = { 'content-type': 'application/json; charset=utf-8', ...SECURITY_HEADERS, ...extra };
+      // Lists shrink about 5 to 10 times. Only reads: replies to a POST can hold a sign-in token, which should not be compressed.
+      if (req.method === 'GET' && body.length > 1024 && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+        return zlib.gzip(body, (err, z) => { res.writeHead(status, err ? head : { ...head, 'content-encoding': 'gzip', vary: head.vary ? head.vary + ', Accept-Encoding' : 'Accept-Encoding' }); res.end(err ? body : z); });
+      }
+      res.writeHead(status, head);
       res.end(body);
     };
     const origin = req.headers.origin;
-    const cors = origin && (ctx.config.corsOrigins.includes('*') || ctx.config.corsOrigins.includes(origin)) ? { 'access-control-allow-origin': origin, 'vary': 'Origin', 'access-control-allow-headers': 'authorization, content-type, idempotency-key, x-howfar-pin, x-howfar-device, x-ops-token', 'access-control-max-age': '600', 'access-control-allow-methods': 'GET, POST, PATCH, OPTIONS' } : {};
+    const cors = origin && (ctx.config.corsOrigins.includes('*') || ctx.config.corsOrigins.includes(origin)) ? { 'access-control-allow-origin': origin, 'vary': 'Origin', 'access-control-allow-headers': 'authorization, content-type, idempotency-key, x-howfar-pin, x-howfar-device, x-ops-token', 'access-control-max-age': '7200', 'access-control-allow-methods': 'GET, POST, PATCH, OPTIONS' } : {};
     if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
 
-    if (!url.pathname.startsWith('/v1/')) return serveStatic(url.pathname, res);
+    if (!url.pathname.startsWith('/v1/')) return serveStatic(url.pathname, req, res);
 
     const ip = clientIp(req, ctx.config.trustProxy);
     const match = routes.map(r => ({ r, m: r.method === req.method && url.pathname.match(r.rx) })).find(x => x.m);
@@ -480,26 +486,43 @@ function resolveStatic(p) {
   if (fs.existsSync(site)) return [site, SITE_ROOT];
   return [path.join(WEB_ROOT, p), WEB_ROOT];
 }
-function serveStatic(p, res) {
+const PACKED = new Map();        // file -> { stamp, etag, br, gzip }: text files are compressed once per version, not once per visitor
+async function packed(file, data) {
+  const stamp = crypto.createHash('sha256').update(data).digest('base64url').slice(0, 16);
+  let c = PACKED.get(file);
+  if (!c || c.stamp !== stamp) {
+    c = { stamp, etag: `W/"${stamp}"` };
+    if (/^(text|application\/(json|manifest|xml)|image\/svg)/.test(MIME[path.extname(file)] || '') && data.length > 512) {
+      [c.br, c.gzip] = await Promise.all([promisify(zlib.brotliCompress)(data, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9 } }), promisify(zlib.gzip)(data, { level: 9 })]);
+    }
+    PACKED.set(file, c);
+  }
+  return c;
+}
+function serveStatic(p, req, res) {
   try { p = decodeURIComponent(p); } catch { res.writeHead(400); return res.end(); }
   if (p === '/app') { res.writeHead(301, { location: '/app/' }); return res.end(); }
   if (p === '/staff') { res.writeHead(301, { location: '/staff/' }); return res.end(); }
   const [raw, root] = resolveStatic(p);
   const file = path.normalize(raw);
   if (!file.startsWith(root + path.sep)) { res.writeHead(403); return res.end(); }
-  fs.readFile(file, (err, data) => {
+  fs.readFile(file, async (err, data) => {
     if (err) {
       return fs.readFile(path.join(SITE_ROOT, '404.html'), (e2, page) => { res.writeHead(404, { 'content-type': page ? MIME['.html'] : 'text/plain' }); res.end(page || 'Not found'); });
     }
-    res.writeHead(200, {
+    const pk = await packed(file, data).catch(() => ({ etag: null }));
+    const accept = req.headers['accept-encoding'] || '', enc = pk.br && /\bbr\b/.test(accept) ? 'br' : pk.gzip && /\bgzip\b/.test(accept) ? 'gzip' : null;
+    const same = pk.etag && String(req.headers['if-none-match'] || '').split(/,\s*/).includes(pk.etag);
+    res.writeHead(same ? 304 : 200, {
+      ...(pk.etag ? { etag: pk.etag } : {}), ...(pk.br ? { vary: 'Accept-Encoding' } : {}), ...(enc && !same ? { 'content-encoding': enc } : {}),
       'content-type': MIME[path.extname(file)] || 'application/octet-stream',
       'cache-control': root === STAFF_ROOT ? 'no-store' : file.endsWith('.html') || file.endsWith('sw.js') || file.endsWith('config.js') ? 'no-cache' : 'public, max-age=300',
       ...(root === STAFF_ROOT ? { 'x-robots-tag': 'noindex, nofollow' } : {}),
       'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin', 'x-frame-options': 'DENY', 'permissions-policy': 'camera=(self), geolocation=(self)',
       'strict-transport-security': 'max-age=31536000; includeSubDomains',
-      'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+      'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
     });
-    res.end(data);
+    res.end(same ? undefined : enc ? pk[enc] : data);
   });
 }
 

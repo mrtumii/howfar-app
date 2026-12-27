@@ -2,7 +2,7 @@
 /* Help and support (complaints.md #1): every request gets a case number, an owner and a reply-by time. */
 (() => {
   const { api, h, icon, ago } = HF;
-  const { toast, go, render, withBusy, topbar, statusBadge, every } = window.HFApp;
+  const { retryBox, toast, go, render, withBusy, topbar, statusBadge, every } = window.HFApp;
   const badge = c => c.status === 'open' ? (c.overdue ? 'overdue' : 'open') : c.status === 'waiting_on_customer' ? 'replied' : c.status;
   const arg = () => (location.hash || '').slice(2).split('/')[1];
 
@@ -12,7 +12,7 @@
   function helpScreen() {
     const ref = window.HFApp.helpRef;
     const box = h('div', h('div.empty', h('span.spinner')));
-    Promise.all([api('GET', '/v1/support/topics'), api('GET', '/v1/support/cases')]).then(([t, c]) => {
+    const load = () => Promise.all([api('GET', '/v1/support/topics'), api('GET', '/v1/support/cases')]).then(([t, c]) => {
       const want = window.HFApp.helpTopic || (ref ? 'money_missing' : null);
       const topic = h('select.input', t.data.map(x => h('option', { value: x.id, selected: x.id === want }, x.label)));
       const msg = h('textarea.input', { rows: 4, maxlength: 2000, placeholder: 'What happened? No PIN, OTP or card numbers, please.' });
@@ -34,7 +34,8 @@
           h('div.avatar', icon('list', 18)),
           h('div.grow', h('strong', `${x.number} · ${x.topic_label}`), h('div.faint.small', x.promise)),
           statusBadge(badge(x))))) : null);
-    }).catch(e => box.replaceChildren(h('div.empty', e.message)));
+    }).catch(e => box.replaceChildren(retryBox(e, load)));
+    load();
     return h('div.screen', topbar('Help', { back: 'profile' }), box);
   }
 
@@ -42,7 +43,8 @@
     const cid = arg();
     const box = h('div', h('div.empty', h('span.spinner')));
     const input = h('textarea.input', { rows: 3, maxlength: 2000, placeholder: 'Write a reply' });
-    const paint = (c) => box.replaceChildren(
+    let shown = false;
+    const paint = (c) => (shown = true) && box.replaceChildren(
       h('div.card', h('div.row.between', h('strong', c.number), statusBadge(badge(c))),
         h('div.muted.small', c.topic_label), h('p.small', { style: { margin: '8px 0 0' } }, c.promise),
         c.ref?.kind === 'transfer' ? h('button.btn.ghost.small', { style: { marginTop: '10px' }, onclick: () => go('transfer/' + c.ref.id) }, 'View the transfer') : null),
@@ -54,7 +56,7 @@
         : h('div.card', input, h('button.btn', { style: { marginTop: '10px' }, onclick: (e) => withBusy(e.currentTarget, async () => {
           if (!input.value.trim()) return; paint(await api('POST', `/v1/support/cases/${cid}/messages`, { message: input.value })); input.value = '';
         }) }, 'Send')));
-    const load = () => api('GET', '/v1/support/cases/' + cid).then(c => { if (document.activeElement !== input) paint(c); }).catch(e => box.replaceChildren(h('div.empty', e.message)));
+    const load = () => api('GET', '/v1/support/cases/' + cid).then(c => { if (document.activeElement !== input) paint(c); }).catch(e => { if (!shown) box.replaceChildren(retryBox(e, load)); });      // never replace a conversation, or a half-written reply, with an error
     load(); every(15000, load);
     return h('div.screen', topbar('Request', { back: 'help' }), box);
   }

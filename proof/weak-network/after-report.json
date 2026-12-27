@@ -1,0 +1,64 @@
+{
+ "ms_and_kb": {
+  "first_open_something_visible": 2444,
+  "first_open_can_type": 2683,
+  "first_open_kb": 90,
+  "open_again_ready_to_buy": 209,
+  "open_again_kb": 3,
+  "tab_back_to_airtime": 59,
+  "tab_data_second_time": 441,
+  "silent_line_answer": 25010
+ },
+ "checks": [
+  {
+   "pass": true,
+   "name": "opened with no signal: still signed in, and told the truth",
+   "note": "Buy airtime and pay bills Airtime Data Electricity Cable TV Provider / plan MTN Airtime Ai"
+  },
+  {
+   "pass": true,
+   "name": "reply lost: does not claim nothing was sent",
+   "note": "No connection. Trying again…"
+  },
+  {
+   "pass": true,
+   "name": "trying again: one order, one checkout",
+   "note": "1 checkout"
+  },
+  {
+   "pass": true,
+   "name": "changed the amount after a lost reply: gets the new amount",
+   "note": "₦700.00 ₦700.00. ₦700.00 ₦700.00"
+  },
+  {
+   "pass": true,
+   "name": "payment page was down, then back: trying again works",
+   "note": "Order  MTN Airtime Awaiting payment ₦800.00  Waiting for your payment of ₦800.00"
+  },
+  {
+   "pass": true,
+   "name": "silent line: the app answers instead of spinning for ever",
+   "note": "25 s"
+  },
+  {
+   "pass": true,
+   "name": "list failed: \"Try again\" loads it",
+   "note": ""
+  },
+  {
+   "pass": true,
+   "name": "360x800: nothing wider than the screen",
+   "note": ""
+  },
+  {
+   "pass": true,
+   "name": "android: no page errors",
+   "note": ""
+  },
+  {
+   "pass": true,
+   "name": "iphone: signs in and can buy, no page errors",
+   "note": ""
+  }
+ ]
+}
